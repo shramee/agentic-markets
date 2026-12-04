@@ -1,15 +1,14 @@
 import { encodeFunctionData, isAddress, parseEther, type Hex } from 'viem';
-import { faucetAbi, mistChain, sendFrom } from '@/lib/server/chain';
+import { faucetAbi, mistChain, parseToken, sendFrom } from '@/lib/server/chain';
 import { env } from '@/lib/server/env';
 import { HttpError, body, handle, json } from '@/lib/server/http';
-import { toUnits } from '@/lib/shared/config';
 
 /** Test USDC, plus gas on a dev chain for wallets that have none. */
 export const POST = handle(async (req: Request) => {
   const { address, amount = '100' } = await body<{ address: Hex; amount?: string }>(req);
   if (!isAddress(address)) throw new HttpError(400, 'Not an address.');
-  const units = toUnits(amount);
-  if (units <= 0n || units > toUnits(1000)) throw new HttpError(400, 'The faucet gives up to 1000 USDC at a time.');
+  const units = await parseToken(amount);
+  if (units <= 0n || units > (await parseToken(1000))) throw new HttpError(400, 'The faucet gives up to 1000 at a time.');
   const { relayer, publicClient } = mistChain();
   const sent = await sendFrom(relayer, {
     to: env().book.token,

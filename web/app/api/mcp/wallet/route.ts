@@ -1,6 +1,6 @@
 import { agentAuth, handle, json } from '@/lib/server/http';
 import { AgentService } from '@/lib/server/services/agent';
-import { fromUnits } from '@/lib/shared/config';
+import { formatToken, tokenInfo } from '@/lib/server/chain';
 
 export const GET = handle(async (req: Request) => {
   const v = await AgentService.view(agentAuth(req));
@@ -10,8 +10,9 @@ export const GET = handle(async (req: Request) => {
     balanceUsdc: v.balanceUsdc,
     balanceHbar: v.balanceNative,
     shieldedUsdc: v.shieldedUsdc,
-    maxPerTx: fromUnits(v.maxPerTx),
-    dailyLimit: fromUnits(v.dailyLimit),
-    remainingDailyLimit: fromUnits(v.remainingDailyLimit),
+    token: (await tokenInfo()).symbol,
+    maxPerTx: await formatToken(v.maxPerTx),
+    dailyLimit: await formatToken(v.dailyLimit),
+    remainingDailyLimit: await formatToken(v.remainingDailyLimit),
   });
 });

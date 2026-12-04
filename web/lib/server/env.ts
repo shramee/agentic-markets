@@ -52,9 +52,12 @@ export function env() {
   return (cached ??= read());
 }
 
-export function publicConfig(): PublicConfig {
+/** Everything the browser needs, with the token's details read from chain. */
+export async function publicConfig(): Promise<PublicConfig> {
   const e = env();
+  const { tokenInfo } = await import('./chain');
   return {
+    token: await tokenInfo(),
     chainId: e.chainId,
     chainName: e.chainName,
     rpcUrl: e.rpcUrl,

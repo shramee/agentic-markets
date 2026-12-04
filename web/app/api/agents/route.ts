@@ -1,6 +1,6 @@
 import { HttpError, body, consoleOwner, handle, json } from '@/lib/server/http';
 import { AgentService } from '@/lib/server/services/agent';
-import { toUnits } from '@/lib/shared/config';
+import { parseToken } from '@/lib/server/chain';
 
 interface CreateBody {
   subname: string;
@@ -14,8 +14,8 @@ export const POST = handle(async (req: Request) => {
   const b = await body<CreateBody>(req);
   let maxPerTx: number, dailyLimit: number;
   try {
-    maxPerTx = Number(toUnits(b.maxPerTx));
-    dailyLimit = Number(toUnits(b.dailyLimit));
+    maxPerTx = Number(await parseToken(b.maxPerTx));
+    dailyLimit = Number(await parseToken(b.dailyLimit));
   } catch {
     throw new HttpError(400, 'maxPerTx and dailyLimit are USDC amounts.');
   }

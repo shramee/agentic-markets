@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { check, remaining, spentToday, validLimits } from './policy';
+import { check as checkWith, remaining, spentToday, validLimits } from './policy';
+
+const usdc = (u: number) => `${u / 1e6} USDC`;
+const check = (p: Parameters<typeof checkWith>[0], amount: number, at?: Date) => checkWith(p, amount, usdc, at);
 
 const at = new Date('2026-12-04T12:00:00Z');
 const policy = { max_per_tx: 5_000_000, daily_limit: 20_000_000, spent_today: 12_000_000, last_reset_at: '2026-12-04T01:00:00Z' };

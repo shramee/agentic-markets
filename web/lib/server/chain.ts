@@ -2,7 +2,7 @@ import 'server-only';
 import { createPublicClient, createWalletClient, erc20Abi, http, parseAbi, type Account, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { CORE_ABI, type ChainAdapter, type SentTx } from '@mistcash/sdk';
-import { chainOf } from '@/lib/shared/config';
+import { chainOf, fromUnits, toUnits, type TokenInfo } from '@/lib/shared/config';
 import { relayedCall } from '@/lib/shared/relay';
 import { env } from './env';
 
@@ -14,7 +14,7 @@ let clients: ReturnType<typeof make> | undefined;
 function make() {
   const e = env();
   const chain = chainOf({ ...e, explorerUrl: e.explorerUrl });
-  const publicClient = createPublicClient({ chain, transport: http(e.rpcUrl) });
+  const publicClient = createPublicClient({ chain, transport: http(e.rpcUrl), pollingInterval: 1_000 });
   const relayer = privateKeyToAccount(e.relayerKey);
   return { chain, publicClient, relayer };
 }
@@ -33,7 +33,7 @@ export function sendFrom(account: Account, tx: { to: Hex; data?: Hex; value?: bi
     const { chain, publicClient } = mistChain();
     const wallet = createWalletClient({ chain, transport: http(env().rpcUrl), account });
     const hash = await wallet.sendTransaction({ to: tx.to, data: tx.data, value: tx.value });
-    const r = await publicClient.waitForTransactionReceipt({ hash });
+    const r = await publicClient.waitForTransactionReceipt({ hash, timeout: 120_000 });
     if (r.status === 'reverted') throw new Error(`Transaction reverted: ${hash}`);
     return {
       hash,
@@ -65,6 +65,31 @@ export function serverChainAdapter(account: Account): ChainAdapter {
         toBlock: 'latest',
       }) as never,
   };
+}
+
+let token: Promise<TokenInfo> | undefined;
+/** The token's decimals and symbol, read from its contract once per process. */
+export function tokenInfo(): Promise<TokenInfo> {
+  return (token ??= (async () => {
+    const { publicClient } = mistChain();
+    const [decimals, symbol] = await Promise.all([
+      publicClient.readContract({ address: env().book.token, abi: erc20Abi, functionName: 'decimals' }),
+      publicClient.readContract({ address: env().book.token, abi: erc20Abi, functionName: 'symbol' }),
+    ]);
+    return { decimals, symbol };
+  })().catch((e) => {
+    token = undefined;
+    throw e;
+  }));
+}
+
+/** Parse a token amount ("1.25") to base units with the token's own decimals. */
+export async function parseToken(amount: string | number): Promise<bigint> {
+  return toUnits(amount, (await tokenInfo()).decimals);
+}
+
+export async function formatToken(units: bigint | number | string): Promise<string> {
+  return fromUnits(units, (await tokenInfo()).decimals);
 }
 
 export async function balances(address: Hex) {

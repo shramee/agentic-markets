@@ -7,7 +7,7 @@ import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
 import { AddressLink, TxLink } from './Links';
-import { usdc } from './format';
+import { useToken } from './format';
 
 interface TxLog {
   id: number;
@@ -56,6 +56,7 @@ export function mcpSnippet(config: PublicConfig, apiKey: string) {
 }
 
 export function AgentFleet() {
+  const t = useToken();
   const { api, consoleKey, task } = useMist();
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [spawning, setSpawning] = useState(false);
@@ -119,6 +120,7 @@ export function AgentFleet() {
 }
 
 function SpawnModal({ onClose }: { onClose: () => void }) {
+  const t = useToken();
   const { config, shielded, runTask, treasury, api, task, error } = useMist();
   const [form, setForm] = useState({ subname: '', fundAmount: '10', maxPerTx: '1', dailyLimit: '5' });
   const [created, setCreated] = useState<Created | null>(null);
@@ -128,14 +130,14 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   let fund = 0n;
   let problem: string | null = null;
   try {
-    fund = toUnits(form.fundAmount || '0');
-    if (Number(toUnits(form.maxPerTx || '0')) <= 0 || Number(toUnits(form.dailyLimit || '0')) <= 0) problem = 'Caps must be above zero.';
-    else if (toUnits(form.maxPerTx) > toUnits(form.dailyLimit)) problem = 'The per-transaction cap cannot exceed the daily limit.';
+    fund = toUnits(form.fundAmount || '0', t.decimals);
+    if (Number(toUnits(form.maxPerTx || '0', t.decimals)) <= 0 || Number(toUnits(form.dailyLimit || '0', t.decimals)) <= 0) problem = 'Caps must be above zero.';
+    else if (toUnits(form.maxPerTx, t.decimals) > toUnits(form.dailyLimit, t.decimals)) problem = 'The per-transaction cap cannot exceed the daily limit.';
   } catch {
-    problem = 'Amounts are USDC, like 2.5.';
+    problem = 'Amounts look like 2.5.';
   }
   if (!problem && form.subname && !validLabel(form.subname)) problem = 'Names are 3–32 characters: a-z, 0-9 and inner hyphens.';
-  if (!problem && fund > shielded) problem = `Your treasury holds ${usdc(shielded)} USDC.`;
+  if (!problem && fund > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}.`;
 
   const spawn = async () => {
     const stages = ['Creating wallet & ENS name', ...(fund > 0n ? [...JOIN, ...SPEND, 'Logging the funding'] : [])];
@@ -178,7 +180,7 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
               Fund from treasury
               <div className="input-suffix">
                 <input className="input" inputMode="decimal" value={form.fundAmount} onChange={set('fundAmount')} />
-                <span>USDC</span>
+                <span>{t.symbol}</span>
               </div>
             </label>
             <div className="grid-2">
@@ -186,14 +188,14 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 Max per transaction
                 <div className="input-suffix">
                   <input className="input" inputMode="decimal" value={form.maxPerTx} onChange={set('maxPerTx')} />
-                  <span>USDC</span>
+                  <span>{t.symbol}</span>
                 </div>
               </label>
               <label className="field">
                 Daily limit
                 <div className="input-suffix">
                   <input className="input" inputMode="decimal" value={form.dailyLimit} onChange={set('dailyLimit')} />
-                  <span>USDC</span>
+                  <span>{t.symbol}</span>
                 </div>
               </label>
             </div>
@@ -203,7 +205,7 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
             </p>
             {problem && form.subname && <div className="notice">{problem}</div>}
             <button className="btn coral block" disabled={!!task || !form.subname || !!problem} onClick={spawn}>
-              Spawn and fund {fund > 0n ? `${fromUnits(fund)} USDC` : ''}
+              Spawn and fund {fund > 0n ? `${fromUnits(fund, t.decimals)} ${t.symbol}` : ''}
             </button>
           </div>
         ) : (
@@ -239,9 +241,10 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
 const TYPE_LABEL: Record<TxLog['type'], string> = { fund: 'Funded', x402: 'x402', private_pay: 'Private pay', transfer: 'Transfer' };
 
 function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<void> }) {
+  const t = useToken();
   const { config, api, runTask, treasury, task, shielded } = useMist();
   const [editing, setEditing] = useState(false);
-  const [policy, setPolicy] = useState({ maxPerTx: fromUnits(agent.maxPerTx), dailyLimit: fromUnits(agent.dailyLimit) });
+  const [policy, setPolicy] = useState({ maxPerTx: fromUnits(agent.maxPerTx, t.decimals), dailyLimit: fromUnits(agent.dailyLimit, t.decimals) });
   const [topUp, setTopUp] = useState('');
   const [newKey, setNewKey] = useState<string | null>(null);
   const used = agent.dailyLimit ? Math.min(100, (agent.spentToday / agent.dailyLimit) * 100) : 0;
@@ -254,7 +257,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
     });
 
   const fund = async () => {
-    const amount = toUnits(topUp || '0');
+    const amount = toUnits(topUp || '0', t.decimals);
     await runTask(`Topping up ${agent.ensSubname}`, [...JOIN, ...SPEND, 'Logging the funding'], async (step) => {
       if (!treasury) throw new Error('Unlock your MIST identity first.');
       const txHash = await treasury.fundAgentWallet(agent.address, amount);
@@ -279,7 +282,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
 
   let topUpUnits = 0n;
   try {
-    topUpUnits = toUnits(topUp || '0');
+    topUpUnits = toUnits(topUp || '0', t.decimals);
   } catch {}
 
   return (
@@ -296,8 +299,8 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
 
       <div className="agent-stats">
         <div className="stat">
-          <span className="stat-label">USDC</span>
-          <span className="agent-num">{usdc(toUnits(agent.balanceUsdc))}</span>
+          <span className="stat-label">{t.symbol}</span>
+          <span className="agent-num">{t.format(toUnits(agent.balanceUsdc, t.decimals))}</span>
         </div>
         <div className="stat">
           <span className="stat-label">Gas</span>
@@ -308,7 +311,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
         <div className="stat">
           <span className="stat-label">Shielded inbox</span>
           <span className="agent-num">
-            {usdc(toUnits(agent.shieldedUsdc))}
+            {t.format(toUnits(agent.shieldedUsdc, t.decimals))}
             {Number(agent.shieldedUsdc) > 0 && (
               <button className="iconbtn" onClick={sweep} disabled={!!task} title="Withdraw private payments to the agent wallet">
                 sweep →
@@ -321,9 +324,9 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
       <div className="stack-sm">
         <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
           <span className="muted">
-            Spent today {usdc(agent.spentToday)} / {usdc(agent.dailyLimit)}
+            Spent today {t.format(agent.spentToday)} / {t.format(agent.dailyLimit)}
           </span>
-          <span className="faint">max {usdc(agent.maxPerTx)} per tx</span>
+          <span className="faint">max {t.format(agent.maxPerTx)} per tx</span>
         </div>
         <div className={`meter ${used > 80 ? 'hot' : ''}`}>
           <div style={{ width: `${used}%` }} />
@@ -355,7 +358,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
         <div className="row wrap-row" style={{ gap: 8 }}>
           <div className="input-suffix" style={{ width: 160 }}>
             <input className="input" style={{ height: 30, fontSize: 13 }} placeholder="Top up" inputMode="decimal" value={topUp} onChange={(e) => setTopUp(e.target.value)} />
-            <span>USDC</span>
+            <span>{t.symbol}</span>
           </div>
           <button className="btn sm" disabled={!!task || topUpUnits <= 0n || topUpUnits > shielded} onClick={fund}>
             Fund
@@ -390,7 +393,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
                 <td className="truncate" style={{ maxWidth: 160 }} title={l.to_target}>
                   {l.to_target.startsWith('0x') ? `${l.to_target.slice(0, 8)}…` : l.to_target}
                 </td>
-                <td>{usdc(l.amount)}</td>
+                <td>{t.format(l.amount)}</td>
                 <td>
                   <TxLink hash={l.tx_hash} />
                 </td>

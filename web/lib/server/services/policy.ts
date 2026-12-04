@@ -23,11 +23,12 @@ export function remaining(p: Policy, at = new Date()): number {
   return Math.max(0, p.daily_limit - spentToday(p, at));
 }
 
-export function check(p: Policy, amount: number, at = new Date()): PolicyResult {
+/** `format` renders base units for the refusal message, e.g. `2.5 USDC`. */
+export function check(p: Policy, amount: number, format: (units: number) => string, at = new Date()): PolicyResult {
   const left = remaining(p, at);
   if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, reason: 'Amount must be above zero.', remaining: left };
-  if (amount > p.max_per_tx) return { ok: false, reason: `Over the per-transaction cap of ${p.max_per_tx / 1e6} USDC.`, remaining: left };
-  if (amount > left) return { ok: false, reason: `Over the daily limit: ${left / 1e6} USDC left today.`, remaining: left };
+  if (amount > p.max_per_tx) return { ok: false, reason: `Over the per-transaction cap of ${format(p.max_per_tx)}.`, remaining: left };
+  if (amount > left) return { ok: false, reason: `Over the daily limit: ${format(left)} left today.`, remaining: left };
   return { ok: true, spentToday: spentToday(p, at) + amount, remaining: left - amount };
 }
 

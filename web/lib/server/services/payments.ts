@@ -3,9 +3,9 @@ import 'server-only';
 import { encodeFunctionData, erc20Abi, getAddress, isAddress, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { rand } from '@mistcash/sdk';
-import { toUnits } from '@/lib/shared/config';
+import { fromUnits } from '@/lib/shared/config';
 import { ownerName, seal, type NoteOpening } from '@/lib/shared/receive';
-import { sendFrom } from '../chain';
+import { parseToken, sendFrom, tokenInfo } from '../chain';
 import { db, now, type AgentRow } from '../db';
 import { env } from '../env';
 import { agentClient, agentKey } from '../mist';
@@ -22,18 +22,19 @@ export class PolicyError extends Error {
   }
 }
 
-function units(amountUsdc: string | number): number {
+async function units(amount: string | number): Promise<number> {
   let u: bigint;
   try {
-    u = toUnits(amountUsdc);
+    u = await parseToken(amount);
   } catch {
-    throw new PolicyError(`Invalid amount: ${amountUsdc}`, 0);
+    throw new PolicyError(`Invalid amount: ${amount}`, 0);
   }
   return Number(u);
 }
 
-function enforce(agent: AgentRow, amount: number) {
-  const r = check(agent, amount);
+async function enforce(agent: AgentRow, amount: number) {
+  const { decimals, symbol } = await tokenInfo();
+  const r = check(agent, amount, (u) => `${fromUnits(u, decimals)} ${symbol}`);
   if (!r.ok) throw new PolicyError(r.reason, r.remaining);
 }
 
@@ -46,8 +47,8 @@ export const PaymentService = {
   /** A USDC transfer from the agent's EOA: `send_usdc`, or an x402 settlement. */
   async transfer(agent: AgentRow, to: string, amountUsdc: string | number, type: 'transfer' | 'x402' = 'transfer') {
     if (!isAddress(to)) throw new PolicyError(`Not an address: ${to}`, 0);
-    const amount = units(amountUsdc);
-    enforce(agent, amount);
+    const amount = await units(amountUsdc);
+    await enforce(agent, amount);
     const account = privateKeyToAccount(agentKey(agent));
     const sent = await sendFrom(account, {
       to: env().book.token,
@@ -64,8 +65,8 @@ export const PaymentService = {
    * deposit names no recipient.
    */
   async payEns(agent: AgentRow, ensName: string, amountUsdc: string | number) {
-    const amount = units(amountUsdc);
-    enforce(agent, amount);
+    const amount = await units(amountUsdc);
+    await enforce(agent, amount);
     const target = await EnsService.resolve(ensName);
     if (!target) throw new PolicyError(`${ensName} does not resolve.`, 0);
     const r = target.mistReceive;

@@ -7,7 +7,7 @@ import { toUnits } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
 import type { MistReceive, Review } from '@/lib/shared/receive';
 import { AddressLink, TxLink } from './Links';
-import { usdc } from './format';
+import { useToken } from './format';
 
 interface Resolved {
   name: string;
@@ -18,6 +18,7 @@ interface Resolved {
 }
 
 export function PayEns() {
+  const t = useToken();
   const { api, payPrivately, shielded, task, config } = useMist();
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<Resolved | null>(null);
@@ -43,7 +44,7 @@ export function PayEns() {
 
   let units = 0n;
   try {
-    units = toUnits(amount || '0');
+    units = toUnits(amount || '0', t.decimals);
   } catch {}
 
   const pay = async () => {
@@ -107,20 +108,20 @@ export function PayEns() {
                 <div className="row">
                   <div className="input-suffix" style={{ flex: 1 }}>
                     <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
-                    <span>USDC</span>
+                    <span>{t.symbol}</span>
                   </div>
                   <button className="btn coral" onClick={pay} disabled={!!task || units <= 0n || units > shielded}>
                     Pay privately
                   </button>
                 </div>
                 <span className="faint" style={{ fontSize: 13 }}>
-                  From your shielded {usdc(shielded)} USDC. The chain sees a spend, not who it paid.
+                  From your shielded {t.format(shielded)} {t.symbol}. The chain sees a spend, not who it paid.
                 </span>
               </>
             )}
             {paid && (
               <div className="notice ok">
-                Paid {usdc(units)} USDC to {target.name}. <TxLink hash={paid} />
+                Paid {t.format(units)} {t.symbol} to {target.name}. <TxLink hash={paid} />
               </div>
             )}
             {paid && target.managed && target.address && <ReviewForm name={target.name} onDone={() => lookup(target.name)} />}

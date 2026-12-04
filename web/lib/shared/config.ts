@@ -9,18 +9,23 @@ export interface PublicConfig {
   explorerUrl: string | null;
   startBlock: string;
   book: { chamber: Hex; registrar: Hex; reserve: Hex; token: Hex; verifier: Hex };
+  /** The deployment's token, as its contract reports it. */
+  token: TokenInfo;
   ensParent: string;
   devWallet: boolean;
   /** Where the MCP server runs from, and the API it calls. */
   mcp: { serverPath: string; apiUrl: string };
 }
 
-export const USDC_DECIMALS = 6;
+export interface TokenInfo {
+  decimals: number;
+  symbol: string;
+}
 
-/** "12.5" -> 12500000n. Throws on malformed input. */
-export const toUnits = (usdc: string | number) => parseUnits(String(usdc).trim(), USDC_DECIMALS);
-/** 12500000n -> "12.5". */
-export const fromUnits = (units: bigint | number) => formatUnits(BigInt(units), USDC_DECIMALS);
+/** "12.5" -> base units at `decimals`. Throws on malformed input. */
+export const toUnits = (amount: string | number, decimals: number) => parseUnits(String(amount).trim(), decimals);
+/** Base units -> "12.5". */
+export const fromUnits = (units: bigint | number | string, decimals: number) => formatUnits(BigInt(units), decimals);
 
 export function chainOf(c: Pick<PublicConfig, 'chainId' | 'chainName' | 'rpcUrl' | 'nativeSymbol' | 'explorerUrl'>) {
   return defineChain({

@@ -6,7 +6,7 @@ import { bytesToHex, parseEther, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { encodeReceive, open, MIST_RECEIVE_KEY, REVIEWS_KEY, type Envelope } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
-import { balances, mistChain, sendFrom } from '../chain';
+import { balances, formatToken, mistChain, sendFrom } from '../chain';
 import { db, now, type AgentRow, type TxLogRow, type TxType } from '../db';
 import { env } from '../env';
 import { ME, agentClient, agentKey, agentReceive } from '../mist';
@@ -155,7 +155,7 @@ export const AgentService = {
   async view(agent: AgentRow): Promise<AgentView> {
     const synced = await AgentService.syncInbox(agent);
     const [{ usdc, native }, shielded] = await Promise.all([balances(synced.address as Hex), AgentService.shieldedBalance(synced)]);
-    const { formatEther, formatUnits } = await import('viem');
+    const { formatEther } = await import('viem');
     return {
       id: synced.id,
       ensSubname: synced.ens_subname,
@@ -164,9 +164,9 @@ export const AgentService = {
       dailyLimit: synced.daily_limit,
       spentToday: spentToday(synced),
       remainingDailyLimit: remaining(synced),
-      balanceUsdc: formatUnits(usdc, 6),
+      balanceUsdc: await formatToken(usdc),
       balanceNative: formatEther(native),
-      shieldedUsdc: formatUnits(shielded, 6),
+      shieldedUsdc: await formatToken(shielded),
       createdAt: synced.created_at,
       logs: AgentService.logs(synced.id),
     };

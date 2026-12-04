@@ -3,14 +3,16 @@
 import { useState } from 'react';
 import { toUnits } from '@/lib/shared/config';
 import { useMist } from '@/lib/client/MistProvider';
-import { native, usdc } from './format';
+import { AddressLink } from './Links';
+import { native, useToken } from './format';
 
 export function TreasuryPanel() {
-  const { shielded, publicUsdc, native: gas, config, isMember, backend, faucet, addToTreasury, task } = useMist();
+  const t = useToken();
+  const { shielded, publicUsdc, native: gas, config, address, isMember, backend, faucet, addToTreasury, task } = useMist();
   const [amount, setAmount] = useState('50');
   let units = 0n;
   try {
-    units = toUnits(amount || '0');
+    units = toUnits(amount || '0', t.decimals);
   } catch {}
   const busy = !!task;
 
@@ -28,18 +30,22 @@ export function TreasuryPanel() {
         <div className="stat">
           <span className="stat-label">Shielded balance</span>
           <span className="stat-value">
-            {usdc(shielded)}
-            <small>USDC</small>
+            {t.format(shielded)}
+            <small>{t.symbol}</small>
           </span>
           <span className="faint" style={{ fontSize: 13 }}>
             Private notes in MIST. Only this browser can open them.
           </span>
         </div>
 
-        <div className="stats">
+        <div className="row faint" style={{ justifyContent: 'space-between', fontSize: 12 }}>
+          <span>Wallet {address && <AddressLink address={address} />}</span>
+          <span>live from chain</span>
+        </div>
+        <div className="stats" style={{ marginTop: -8 }}>
           <div className="stat">
-            <span className="stat-label">Wallet USDC</span>
-            <span>{usdc(publicUsdc)}</span>
+            <span className="stat-label">{t.symbol}</span>
+            <span>{t.format(publicUsdc)}</span>
           </div>
           <div className="stat">
             <span className="stat-label">Gas</span>
@@ -50,7 +56,7 @@ export function TreasuryPanel() {
         </div>
 
         <button className="btn ghost" onClick={faucet} disabled={busy}>
-          Get 100 test USDC
+          Get 100 test {t.symbol}
         </button>
 
         <hr className="divider" />
@@ -59,7 +65,7 @@ export function TreasuryPanel() {
           Add to treasury
           <div className="input-suffix">
             <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount to shield" />
-            <span>USDC</span>
+            <span>{t.symbol}</span>
           </div>
         </label>
         <button
