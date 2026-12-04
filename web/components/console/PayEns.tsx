@@ -59,7 +59,7 @@ export function PayEns() {
     <section className="panel pay">
       <div className="panel-head">
         <h2>
-          <span className="panel-index">03</span>Pay .eth privately
+          <span className="panel-index">04</span>Pay .eth privately
         </h2>
       </div>
       <div className="panel-body">

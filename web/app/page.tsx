@@ -134,10 +134,10 @@ export default function Landing() {
                   <strong>Add to treasury.</strong> Connect a wallet and shield test USDC into MIST.
                 </li>
                 <li>
-                  <strong>Spawn an agent.</strong> Pick a subname, a budget and its caps. One proof funds it.
+                  <strong>Spawn an agent.</strong> Pick a name, a budget and its caps. One proof funds it.
                 </li>
                 <li>
-                  <strong>Paste the config.</strong> The console shows this block once, with the key filled in.
+                  <strong>Paste the config.</strong> One key for all your agents. Each device and folder runs as its own agent.
                 </li>
               </ol>
               <div style={{ marginTop: 28 }}>

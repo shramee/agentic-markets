@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { Hex } from 'viem';
-import { CodeBlock } from '@/components/CodeBlock';
 import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
@@ -11,7 +10,7 @@ import { useToken } from './format';
 
 interface TxLog {
   id: number;
-  type: 'fund' | 'x402' | 'private_pay' | 'transfer';
+  type: 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw';
   to_target: string;
   amount: number;
   tx_hash: string;
@@ -22,6 +21,8 @@ interface Agent {
   id: string;
   name: string;
   ensSubname: string | null;
+  device: string | null;
+  path: string | null;
   address: Hex;
   maxPerTx: number;
   dailyLimit: number;
@@ -33,29 +34,7 @@ interface Agent {
   logs: TxLog[];
 }
 
-interface Created {
-  agentId: string;
-  name: string;
-  ensSubname: string | null;
-  address: Hex;
-  apiKey: string;
-}
 
-export function mcpSnippet(config: PublicConfig, apiKey: string) {
-  return JSON.stringify(
-    {
-      mcpServers: {
-        'mist-agent': {
-          command: 'node',
-          args: [config.mcp.serverPath],
-          env: { MIST_AGENT_API_URL: config.mcp.apiUrl, MIST_AGENT_API_KEY: apiKey },
-        },
-      },
-    },
-    null,
-    2,
-  );
-}
 
 export function AgentFleet() {
   const t = useToken();
@@ -89,7 +68,7 @@ export function AgentFleet() {
     <section className="panel fleet">
       <div className="panel-head">
         <h2>
-          <span className="panel-index">02</span>Agent fleet
+          <span className="panel-index">03</span>Agent fleet
         </h2>
         <div className="row" style={{ gap: 8 }}>
           <button className="iconbtn" onClick={() => void load()}>
@@ -124,8 +103,8 @@ export function AgentFleet() {
 function SpawnModal({ onClose }: { onClose: () => void }) {
   const t = useToken();
   const { config, shielded, runTask, treasury, api, task, error } = useMist();
-  const [form, setForm] = useState({ name: '', fundAmount: '10', maxPerTx: '1', dailyLimit: '5' });
-  const [created, setCreated] = useState<Created | null>(null);
+  const [form, setForm] = useState({ name: '', device: '', path: '', fundAmount: '10', maxPerTx: '1', dailyLimit: '5' });
+  const [created, setCreated] = useState<Agent | null>(null);
   const [funded, setFunded] = useState<Hex | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
 
@@ -138,22 +117,22 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   } catch {
     problem = 'Amounts look like 2.5.';
   }
+  if (!problem && (form.device.trim() === '') !== (form.path.trim() === '')) problem = 'A binding needs both a device name and a path.';
   if (!problem && form.name && !validLabel(form.name)) problem = 'Names are 3–32 characters: a-z, 0-9 and inner hyphens.';
   if (!problem && fund > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}.`;
 
   const spawn = async () => {
-    const stages = ['Creating wallet & ENS name', ...(fund > 0n ? [...JOIN, ...SPEND, 'Logging the funding'] : [])];
+    const stages = ['Creating the agent wallet', ...(fund > 0n ? [...JOIN, ...SPEND, 'Logging the funding'] : [])];
     await runTask(`Spawning ${form.name}`, stages, async (step) => {
-      const c = await api<Created>('/api/agents', {
+      const c = await api<Agent>('/api/agents', {
         method: 'POST',
-        body: JSON.stringify({ name: form.name, maxPerTx: form.maxPerTx, dailyLimit: form.dailyLimit }),
+        body: JSON.stringify({ name: form.name, device: form.device, path: form.path, maxPerTx: form.maxPerTx, dailyLimit: form.dailyLimit }),
       });
-      // Keep the key on screen even if funding fails: it is shown only once.
       setCreated(c);
       if (fund === 0n || !treasury) return;
       const txHash = await treasury.fundAgentWallet(c.address, fund);
       step('Logging the funding');
-      await api(`/api/agents/${c.agentId}/fund`, { method: 'POST', body: JSON.stringify({ txHash }) });
+      await api(`/api/agents/${c.id}/fund`, { method: 'POST', body: JSON.stringify({ txHash }) });
       setFunded(txHash);
     });
   };
@@ -178,6 +157,23 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 {config.ensParent && <span>.{config.ensParent}</span>}
               </div>
             </label>
+            <details className="bind">
+              <summary>Bind to an MCP host (optional)</summary>
+              <div className="grid-2" style={{ marginTop: 10 }}>
+                <label className="field">
+                  Device name
+                  <input className="input" value={form.device} onChange={set('device')} placeholder="my-laptop" />
+                </label>
+                <label className="field">
+                  Agent path
+                  <input className="input mono" value={form.path} onChange={set('path')} placeholder="/Users/me/research-bot" />
+                </label>
+              </div>
+              <p className="faint" style={{ margin: '8px 0 0', fontSize: 12 }}>
+                The MCP server sends its device name and path with every call; matching ones run as this agent. Unbound agents
+                are created automatically the first time a new device and path connect.
+              </p>
+            </details>
             <label className="field">
               Fund from treasury
               <div className="input-suffix">
@@ -202,8 +198,8 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
               </label>
             </div>
             <p className="faint" style={{ margin: 0, fontSize: 13 }}>
-              The server makes a fresh wallet and its ENS name. Your browser then proves one withdrawal from the treasury into
-              that wallet, and a relayer submits it, so the agent has no on-chain link to you.
+              The server makes a fresh wallet. Your browser then proves one withdrawal from the treasury into it, and a relayer
+              submits it, so the agent has no on-chain link to you.
             </p>
             {problem && form.name && <div className="notice">{problem}</div>}
             <button className="btn coral block" disabled={!!task || !form.name || !!problem} onClick={spawn}>
@@ -227,11 +223,13 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
               )}
             </div>
             <p className="muted" style={{ margin: 0 }}>
-              Paste this into your agent&apos;s MCP config. <strong style={{ color: 'var(--coral)' }}>The key is shown once.</strong>
+              {created.device
+                ? `The MCP server on ${created.device} at ${created.path} runs as this agent.`
+                : 'Bind it to a device and path from its card, or let MCP create agents per device and path on its own.'}{' '}
+              MCP needs an API key from <strong>MCP access</strong>.
             </p>
-            <CodeBlock code={mcpSnippet(config, created.apiKey)} label="mcpServers" />
             <button className="btn block" disabled={!!task} onClick={onClose}>
-              I saved the key
+              Done
             </button>
           </div>
         )}
@@ -240,7 +238,7 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-const TYPE_LABEL: Record<TxLog['type'], string> = { fund: 'Funded', x402: 'x402', private_pay: 'Private pay', transfer: 'Transfer' };
+const TYPE_LABEL: Record<TxLog['type'], string> = { fund: 'Funded', x402: 'x402', private_pay: 'Private pay', transfer: 'Transfer', withdraw: 'Withdrawn' };
 
 function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<void> }) {
   const t = useToken();
@@ -248,7 +246,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   const [editing, setEditing] = useState(false);
   const [policy, setPolicy] = useState({ maxPerTx: fromUnits(agent.maxPerTx, t.decimals), dailyLimit: fromUnits(agent.dailyLimit, t.decimals) });
   const [topUp, setTopUp] = useState('');
-  const [newKey, setNewKey] = useState<string | null>(null);
+  const [binding, setBinding] = useState<{ device: string; path: string } | null>(null);
   const used = agent.dailyLimit ? Math.min(100, (agent.spentToday / agent.dailyLimit) * 100) : 0;
 
   const savePolicy = () =>
@@ -276,10 +274,11 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
       await onChange();
     });
 
-  const rotate = () =>
-    runTask(`New key for ${agent.name}`, ['Issuing key'], async () => {
-      const { apiKey } = await api<{ apiKey: string }>(`/api/agents/${agent.id}/rotate-key`, { method: 'POST' });
-      setNewKey(apiKey);
+  const saveBinding = () =>
+    runTask(`Binding ${agent.name}`, ['Saving binding'], async () => {
+      await api(`/api/agents/${agent.id}/binding`, { method: 'PATCH', body: JSON.stringify(binding) });
+      setBinding(null);
+      await onChange();
     });
 
   let topUpUnits = 0n;
@@ -295,10 +294,43 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
           {agent.ensSubname && <div className="faint" style={{ fontSize: 12 }}>{agent.ensSubname}</div>}
           <AddressLink address={agent.address} />
         </div>
-        <span className="tag azure">
-          <span className="dot" /> MCP
+        <span className={`tag ${agent.device ? 'azure' : ''}`}>
+          <span className="dot" /> {agent.device ? 'MCP bound' : 'unbound'}
         </span>
       </header>
+
+      {binding ? (
+        <div className="stack-sm">
+          <div className="grid-2">
+            <label className="field">
+              Device name
+              <input className="input" value={binding.device} onChange={(e) => setBinding({ ...binding, device: e.target.value })} />
+            </label>
+            <label className="field">
+              Agent path
+              <input className="input mono" value={binding.path} onChange={(e) => setBinding({ ...binding, path: e.target.value })} />
+            </label>
+          </div>
+          <div className="row">
+            <button className="btn sm" onClick={saveBinding} disabled={!!task}>
+              Save binding
+            </button>
+            <button className="btn sm ghost" onClick={() => setBinding(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button className="binding" onClick={() => setBinding({ device: agent.device ?? '', path: agent.path ?? '' })} title="Edit binding">
+          {agent.device ? (
+            <>
+              <span className="faint">on</span> {agent.device} <span className="faint">at</span> <span className="mono">{agent.path}</span>
+            </>
+          ) : (
+            <span className="faint">Not bound to a device and path. Bind…</span>
+          )}
+        </button>
+      )}
 
       <div className="agent-stats">
         <div className="stat">
@@ -368,19 +400,6 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
           </button>
           <button className="btn sm ghost" onClick={() => setEditing(true)} disabled={!!task}>
             Edit caps
-          </button>
-          <button className="btn sm ghost" onClick={rotate} disabled={!!task}>
-            New API key
-          </button>
-        </div>
-      )}
-
-      {newKey && (
-        <div className="stack-sm">
-          <div className="notice">The old key no longer works. This one is shown once.</div>
-          <CodeBlock code={mcpSnippet(config, newKey)} label="mcpServers" />
-          <button className="btn sm ghost" onClick={() => setNewKey(null)}>
-            I saved the key
           </button>
         </div>
       )}

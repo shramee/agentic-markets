@@ -8,6 +8,7 @@ import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
 import type { PublicConfig } from '@/lib/shared/config';
 import { AgentFleet } from './AgentFleet';
+import { McpAccess } from './McpAccess';
 import { PayEns } from './PayEns';
 import { TaskBar } from './TaskBar';
 import { TreasuryPanel } from './TreasuryPanel';
@@ -146,6 +147,7 @@ function Shell() {
           <div className="console-grid">
             <TreasuryPanel />
             <AgentFleet />
+            <McpAccess />
             {config.ensParent && <PayEns />}
           </div>
         )}
