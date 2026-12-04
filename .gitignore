@@ -8,3 +8,7 @@ dist
 contracts/out
 contracts/cache
 .DS_Store
+
+# Next.js regenerates these
+next-env.d.ts
+AGENTS.md
