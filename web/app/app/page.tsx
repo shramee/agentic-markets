@@ -1,0 +1,10 @@
+import type { Metadata } from 'next';
+import { Console } from '@/components/console/Console';
+import { publicConfig } from '@/lib/server/env';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Console · MIST Agents' };
+
+export default function ConsolePage() {
+  return <Console config={publicConfig()} />;
+}
