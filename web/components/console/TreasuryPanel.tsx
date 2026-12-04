@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { toUnits } from '@/lib/shared/config';
+import { isAddress, type Hex } from 'viem';
+import { fromUnits, toUnits } from '@/lib/shared/config';
 import { useMist } from '@/lib/client/MistProvider';
-import { AddressLink } from './Links';
+import { AddressLink, TxLink } from './Links';
 import { native, useToken } from './format';
 
 export function TreasuryPanel() {
@@ -79,10 +80,69 @@ export function TreasuryPanel() {
         </button>
         {units > publicUsdc && <span className="faint" style={{ fontSize: 13 }}>That is more than your wallet holds. Use the faucet first.</span>}
 
+        <hr className="divider" />
+        <Withdraw />
+
         <div className="faint" style={{ fontSize: 12 }}>
           Prover: Web Worker on {backend ?? 'loading…'}
         </div>
       </div>
     </section>
+  );
+}
+
+/** A ZK withdrawal from the shielded balance to any address, sent by the relayer. */
+function Withdraw() {
+  const t = useToken();
+  const { shielded, address, withdraw, task } = useMist();
+  const [to, setTo] = useState('');
+  const [amount, setAmount] = useState('');
+  const [done, setDone] = useState<{ hash: Hex; to: string; amount: bigint } | null>(null);
+  const units = t.parse(amount) ?? 0n;
+  const problem =
+    to && !isAddress(to) ? 'Enter a 0x address.' : units > shielded ? 'That is more than your shielded balance.' : null;
+
+  return (
+    <div className="stack-sm">
+      <span className="field">Withdraw privately</span>
+      <div className="input-suffix">
+        <input className="input mono" placeholder="0x… recipient" value={to} onChange={(e) => setTo(e.target.value.trim())} aria-label="Withdraw to" />
+        <span>
+          <button className="iconbtn" onClick={() => address && setTo(address)} disabled={!address}>
+            my wallet
+          </button>
+        </span>
+      </div>
+      <div className="input-suffix">
+        <input className="input" inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount to withdraw" />
+        <span>
+          <button className="iconbtn" onClick={() => setAmount(fromUnits(shielded, t.decimals))} disabled={shielded === 0n}>
+            max
+          </button>
+        </span>
+      </div>
+      {problem && <span className="faint" style={{ fontSize: 13 }}>{problem}</span>}
+      <button
+        className="btn ghost"
+        disabled={!!task || !isAddress(to) || units <= 0n || !!problem}
+        onClick={async () => {
+          const hash = await withdraw(to as Hex, units);
+          if (hash) {
+            setDone({ hash, to, amount: units });
+            setAmount('');
+          }
+        }}
+      >
+        Withdraw {units > 0n ? `${t.format(units)} ${t.symbol}` : ''}
+      </button>
+      {done && (
+        <div className="notice ok">
+          Sent {t.format(done.amount)} {t.symbol} to <AddressLink address={done.to} />. <TxLink hash={done.hash} />
+        </div>
+      )}
+      <span className="faint" style={{ fontSize: 12 }}>
+        One proof in this browser; a relayer submits it, so the chain does not show your wallet.
+      </span>
+    </div>
   );
 }
