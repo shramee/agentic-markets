@@ -53,6 +53,8 @@ export interface MistState {
   faucet: () => Promise<void>;
   addToTreasury: (amount: bigint) => Promise<boolean>;
   fundAgent: (address: Hex, amount: bigint) => Promise<Hex | null>;
+  /** Withdraw from the treasury to any address. */
+  withdraw: (to: Hex, amount: bigint) => Promise<Hex | null>;
   treasury?: MistTreasuryService;
   payPrivately: (name: string, receive: MistReceive, amount: bigint) => Promise<Hex | null>;
   claimReceiveName: (label: string) => Promise<boolean>;
@@ -203,6 +205,8 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       await loadWallet(client, store);
       const s: Session = { address, client, store, secret, consoleKey: consoleKey(secret), treasury: new MistTreasuryService(client, config.book.reserve) };
       setReceiveName((await store.get('receiveName')) ?? null);
+      // The shielded balance is the loaded notes: show it now, before the slower chain reads.
+      setView((v) => ({ ...v, shielded: s.treasury.getShieldedBalance() }));
       setSession(s);
       await refresh(s);
     } catch (e) {
@@ -236,6 +240,15 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       runTask('Funding agent', [...JOIN, ...SPEND], async () => {
         if (!session) throw new Error('Unlock your MIST identity first.');
         return session.treasury.fundAgentWallet(agent, amount);
+      }),
+    [session, runTask],
+  );
+
+  const withdraw = useCallback(
+    async (to: Hex, amount: bigint) =>
+      runTask('Withdrawing from treasury', [...JOIN, ...SPEND], async () => {
+        if (!session) throw new Error('Unlock your MIST identity first.');
+        return session.treasury.withdraw(to, amount);
       }),
     [session, runTask],
   );
@@ -301,13 +314,14 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       faucet,
       addToTreasury,
       fundAgent,
+      withdraw,
       payPrivately,
       claimReceiveName,
       checkInbox,
       runTask,
       api,
     }),
-    [config, publicClient, address, session, view, backend, receiveName, task, wallet, error, unlock, refresh, faucet, addToTreasury, fundAgent, payPrivately, claimReceiveName, checkInbox, runTask, api],
+    [config, publicClient, address, session, view, backend, receiveName, task, wallet, error, unlock, refresh, faucet, addToTreasury, fundAgent, withdraw, payPrivately, claimReceiveName, checkInbox, runTask, api],
   );
 
   return <MistContext.Provider value={value}>{children}</MistContext.Provider>;

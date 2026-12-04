@@ -1,6 +1,6 @@
 // MistTreasuryService: the user's private treasury. Notes, proofs and the
 // MIST secret stay in this browser; the server only relays the proofs.
-import { bytesToHex, hexToBytes, type Hex } from 'viem';
+import { bytesToHex, getAddress, hexToBytes, isAddress, type Hex } from 'viem';
 import { rand, type ManagerApproval, type MistClient } from '@mistcash/sdk';
 import { ownerName, seal, type Envelope, type MistReceive, type NoteOpening } from '@/lib/shared/receive';
 
@@ -51,11 +51,22 @@ export class MistTreasuryService {
     return this.client.total(this.client.unspent(this.reserve, ME));
   }
 
-  /** One ZK spend from the treasury to the agent's EOA, submitted by the relayer. */
-  async fundAgentWallet(agentAddress: Hex, amount: bigint): Promise<Hex> {
+  /**
+   * One ZK spend from the treasury to any address, submitted by the relayer:
+   * the chain sees the Chamber paying `to`, not which deposit or whose.
+   */
+  async withdraw(to: Hex, amount: bigint): Promise<Hex> {
+    if (!isAddress(to)) throw new Error(`Not an address: ${to}`);
+    if (amount <= 0n) throw new Error('Enter an amount above zero.');
+    if (amount > this.getShieldedBalance()) throw new Error('That is more than your shielded balance.');
     await this.ensureMember();
-    const { receipt } = await this.client.spend({ id: ME, reserve: this.reserve, amount: 0n, withdraw: amount, withdrawTo: agentAddress });
+    const { receipt } = await this.client.spend({ id: ME, reserve: this.reserve, amount: 0n, withdraw: amount, withdrawTo: getAddress(to) });
     return receipt.transactionHash;
+  }
+
+  /** Fund an agent: a withdrawal into its EOA. */
+  fundAgentWallet(agentAddress: Hex, amount: bigint): Promise<Hex> {
+    return this.withdraw(agentAddress, amount);
   }
 
   /**
