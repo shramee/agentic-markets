@@ -1,11 +1,16 @@
 // The browser ChainAdapter: reads and logs through the RPC, writes through the
-// user's wallet, and spends and joins through the relayer, so the user's
-// address never signs them.
-import { parseAbi, type Hex, type PublicClient, type WalletClient } from 'viem';
+// connected wallet (switched to the deployment's chain first), and spends and
+// joins through the relayer, so the user's address never signs them.
+import { parseAbi, type Hex, type PublicClient } from 'viem';
+import type { Config } from 'wagmi';
+import { getAccount, sendTransaction, switchChain } from 'wagmi/actions';
 import { CORE_ABI, type ChainAdapter, type SentTx } from '@mistcash/sdk';
 import { relayedCall } from '@/lib/shared/relay';
 
 const abi = parseAbi(CORE_ABI);
+
+/** What the wallet is doing right now, for the task bar. */
+export type WalletStatus = { kind: 'switching' } | { kind: 'confirm' } | { kind: 'mining'; hash: Hex } | null;
 
 export async function relay(tx: { to: Hex; data: Hex }): Promise<SentTx> {
   const res = await fetch('/api/relay', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(tx) });
@@ -15,15 +20,39 @@ export async function relay(tx: { to: Hex; data: Hex }): Promise<SentTx> {
   return { ...sent, receipt: { ...sent.receipt, gasUsed: sent.receipt.gasUsed === undefined ? undefined : BigInt(sent.receipt.gasUsed) } };
 }
 
-export function browserChain(publicClient: PublicClient, wallet: WalletClient, account: Hex, startBlock: bigint): ChainAdapter {
+/** Switch the connected wallet to `chainId`, adding the network if the wallet lacks it. */
+export async function ensureChain(wagmi: Config, chainId: number) {
+  if (getAccount(wagmi).chainId === chainId) return;
+  await switchChain(wagmi, { chainId });
+}
+
+export function browserChain(opts: {
+  wagmi: Config;
+  publicClient: PublicClient;
+  account: Hex;
+  chainId: number;
+  startBlock: bigint;
+  onWallet: (s: WalletStatus) => void;
+}): ChainAdapter {
+  const { wagmi, publicClient, account, chainId, startBlock, onWallet } = opts;
   return {
     readContract: (address, functionName, args) =>
       publicClient.readContract({ address, abi, functionName: functionName as never, args: args as never }),
     sendTransaction: async (tx) => {
       if (relayedCall(tx.data)) return relay(tx);
-      const hash = await wallet.sendTransaction({ account, chain: wallet.chain, to: tx.to, data: tx.data, value: tx.value });
-      const r = await publicClient.waitForTransactionReceipt({ hash });
-      return { hash, receipt: { transactionHash: hash, gasUsed: r.gasUsed, status: r.status, logs: r.logs } };
+      try {
+        if (getAccount(wagmi).chainId !== chainId) {
+          onWallet({ kind: 'switching' });
+          await ensureChain(wagmi, chainId);
+        }
+        onWallet({ kind: 'confirm' });
+        const hash = await sendTransaction(wagmi, { account, chainId, to: tx.to, data: tx.data, value: tx.value });
+        onWallet({ kind: 'mining', hash });
+        const r = await publicClient.waitForTransactionReceipt({ hash, timeout: 120_000 });
+        return { hash, receipt: { transactionHash: hash, gasUsed: r.gasUsed, status: r.status, logs: r.logs } };
+      } finally {
+        onWallet(null);
+      }
     },
     getEvents: (address, eventName, fromBlock = 0n) =>
       publicClient.getLogs({

@@ -2,9 +2,9 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { WagmiProvider, useAccount, useConnect, useDisconnect } from 'wagmi';
+import { WagmiProvider, useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
 import { Brand } from '@/components/Brand';
-import { makeWagmiConfig } from '@/lib/client/wagmi';
+import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
 import type { PublicConfig } from '@/lib/shared/config';
 import { AgentFleet } from './AgentFleet';
@@ -29,20 +29,18 @@ export function Console({ config }: { config: PublicConfig }) {
 
 function WalletButton() {
   const { address, isConnected, connector } = useAccount();
-  const { connect, connectors, isPending } = useConnect();
+  const { connect, connectors, isPending, error } = useConnect();
   const { disconnect } = useDisconnect();
   const { config } = useMist();
   if (isConnected && address) {
     return (
       <div className="row" style={{ gap: 8 }}>
-        <span className="tag azure">
-          <span className="dot" /> {config.chainName}
-        </span>
+        <ChainTag />
         <span className="mono" title={address}>
           {short(address)}
         </span>
         <span className="faint" style={{ fontSize: 12 }}>
-          {connector?.id === 'mock' ? 'dev wallet' : connector?.name}
+          {connector?.id === DEV_WALLET_ID ? 'dev wallet' : connector?.name}
         </span>
         <button className="btn ghost sm" onClick={() => disconnect()}>
           Disconnect
@@ -52,11 +50,48 @@ function WalletButton() {
   }
   return (
     <div className="row" style={{ gap: 8 }}>
+      {error && (
+        <span className="wallet-ask" style={{ fontSize: 12, maxWidth: 280 }} title={error.message}>
+          {(error as { shortMessage?: string }).shortMessage ?? error.message}
+        </span>
+      )}
       {connectors.map((c) => (
-        <button key={c.uid} className={`btn sm ${c.id === 'mock' ? 'ghost' : ''}`} disabled={isPending} onClick={() => connect({ connector: c, chainId: config.chainId })}>
-          {c.id === 'mock' ? 'Dev wallet (anvil #2)' : c.id === 'injected' ? 'Browser wallet' : c.name}
+        <button key={c.uid} className={`btn sm ${c.id === DEV_WALLET_ID ? 'ghost' : ''}`} disabled={isPending} onClick={() => connect({ connector: c })}>
+          {c.id === 'injected' ? 'Browser wallet' : c.name}
         </button>
       ))}
+    </div>
+  );
+}
+
+function ChainTag() {
+  const { chainId } = useAccount();
+  const { config } = useMist();
+  const ok = chainId === config.chainId;
+  return (
+    <span className={`tag ${ok ? 'azure' : 'coral'}`}>
+      <span className="dot" /> {ok ? config.chainName : `chain ${chainId}`}
+    </span>
+  );
+}
+
+/** Shown while the wallet is on another network, with a one-click switch (it adds the network if missing). */
+function ChainGuard() {
+  const { chainId, isConnected } = useAccount();
+  const { switchChain, isPending, error } = useSwitchChain();
+  const { config } = useMist();
+  if (!isConnected || chainId === config.chainId) return null;
+  return (
+    <div className="chain-guard" role="alert">
+      <div>
+        <strong>Your wallet is on another network{chainId ? ` (chain ${chainId})` : ''}.</strong>
+        <div className="faint" style={{ fontSize: 13 }}>
+          {error ? (error as { shortMessage?: string }).shortMessage ?? error.message : `This console runs on ${config.chainName} (chain ${config.chainId}, ${config.rpcUrl}).`}
+        </div>
+      </div>
+      <button className="btn coral" disabled={isPending} onClick={() => switchChain({ chainId: config.chainId })}>
+        {isPending ? 'Check your wallet…' : `Switch to ${config.chainName}`}
+      </button>
     </div>
   );
 }
@@ -77,6 +112,7 @@ function Shell() {
         </div>
       </header>
       <main className="wrap console">
+        <ChainGuard />
         {(task || error) && (
           <div className="console-status">
             <TaskBar />

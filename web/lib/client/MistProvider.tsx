@@ -5,12 +5,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { bytesToHex, createPublicClient, erc20Abi, http, type Hex, type PublicClient } from 'viem';
 import { useAccount, useConfig } from 'wagmi';
-import { getWalletClient } from 'wagmi/actions';
+import { signMessage } from 'wagmi/actions';
 import { MistClient, ownerOf, type StorageAdapter } from '@mistcash/sdk';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
 import { inboxKeys, open, type Envelope, type MistReceive } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
-import { browserChain } from './chain';
+import { browserChain, type WalletStatus } from './chain';
 import { consoleKey, mistSecret } from './identity';
 import { getProver } from './prover';
 import { loadWallet, localStore, saveWallet } from './storage';
@@ -44,6 +44,8 @@ export interface MistState {
   backend: string | null;
   receiveName: string | null;
   task: Task | null;
+  /** What the wallet is doing inside the running task. */
+  wallet: WalletStatus;
   error: string | null;
   setError: (e: string | null) => void;
   unlock: () => Promise<void>;
@@ -68,7 +70,11 @@ export const SPEND = ['Proving in your browser', 'Relayer submitting'];
 export function MistProvider({ config, children }: { config: PublicConfig; children: ReactNode }) {
   const wagmi = useConfig();
   const { address, isConnected } = useAccount();
-  const publicClient = useMemo(() => createPublicClient({ chain: chainOf(config), transport: http(config.rpcUrl) }) as PublicClient, [config]);
+  const publicClient = useMemo(
+    () => createPublicClient({ chain: chainOf(config), transport: http(config.rpcUrl), pollingInterval: 1_000 }) as PublicClient,
+    [config],
+  );
+  const [wallet, setWallet] = useState<WalletStatus>(null);
   const [session, setSession] = useState<Session>();
   const [task, setTask] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +116,20 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Wallet balances come from the chain: re-read them on every new block.
+  const who = session?.address ?? address;
+  useEffect(() => {
+    if (!who) return;
+    const read = async () => {
+      const [publicUsdc, native] = await Promise.all([
+        publicClient.readContract({ address: config.book.token, abi: erc20Abi, functionName: 'balanceOf', args: [who] }),
+        publicClient.getBalance({ address: who }),
+      ]);
+      setView((v) => (v.publicUsdc === publicUsdc && v.native === native ? v : { ...v, publicUsdc, native }));
+    };
+    return publicClient.watchBlockNumber({ onBlockNumber: () => void read().catch(() => {}), emitOnBegin: true, poll: true });
+  }, [who, publicClient, config.book.token]);
 
   const onProgress = useCallback((label: string) => {
     const t = taskRef.current;
@@ -165,14 +185,14 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     taskRef.current = { label: 'Unlocking your MIST identity', stages: ['Sign the identity message', 'Loading your notes'], stage: 0 };
     setTask(taskRef.current);
     try {
-      const wallet = await getWalletClient(wagmi, { chainId: config.chainId });
-      const secret = await mistSecret((message) => wallet.signMessage({ account: address, message }));
+      // Signing needs no particular network, so unlock works before any switch.
+      const secret = await mistSecret((message) => signMessage(wagmi, { account: address, message }));
       onProgress('Loading your notes');
       const store = localStore(`mist:${config.chainId}:${config.book.chamber}:${address}`);
       const client = new MistClient({
         book: config.book,
         chainId: config.chainId,
-        chain: browserChain(publicClient, wallet, address, BigInt(config.startBlock)),
+        chain: browserChain({ wagmi, publicClient, account: address, chainId: config.chainId, startBlock: BigInt(config.startBlock), onWallet: setWallet }),
         prover: getProver(),
         store,
         secretOf: () => secret,
@@ -195,11 +215,11 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
 
   const faucet = useCallback(async () => {
     if (!address) return;
-    await runTask('Requesting test USDC', ['Minting 100 USDC'], async () => {
+    await runTask('Requesting test USDC', [`Minting 100 ${config.token.symbol}`], async () => {
       const res = await fetch('/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
       if (!res.ok) throw new Error((await res.json()).error);
     });
-  }, [address, runTask]);
+  }, [address, runTask, config.token.symbol]);
 
   const addToTreasury = useCallback(
     async (amount: bigint) =>
@@ -273,6 +293,7 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       backend,
       receiveName,
       task,
+      wallet,
       error,
       setError,
       unlock,
@@ -286,7 +307,7 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       runTask,
       api,
     }),
-    [config, publicClient, address, session, view, backend, receiveName, task, error, unlock, refresh, faucet, addToTreasury, fundAgent, payPrivately, claimReceiveName, checkInbox, runTask, api],
+    [config, publicClient, address, session, view, backend, receiveName, task, wallet, error, unlock, refresh, faucet, addToTreasury, fundAgent, payPrivately, claimReceiveName, checkInbox, runTask, api],
   );
 
   return <MistContext.Provider value={value}>{children}</MistContext.Provider>;
