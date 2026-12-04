@@ -1,0 +1,10 @@
+node_modules
+.next
+dist
+.dev
+.env
+.env.local
+*.tsbuildinfo
+contracts/out
+contracts/cache
+.DS_Store
