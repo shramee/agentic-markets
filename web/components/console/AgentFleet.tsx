@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { Hex } from 'viem';
+import { isAddress, type Hex } from 'viem';
 import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
@@ -247,6 +247,8 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   const [policy, setPolicy] = useState({ maxPerTx: fromUnits(agent.maxPerTx, t.decimals), dailyLimit: fromUnits(agent.dailyLimit, t.decimals) });
   const [topUp, setTopUp] = useState('');
   const [binding, setBinding] = useState<{ device: string; path: string } | null>(null);
+  const [out, setOut] = useState<{ to: string; amount: string } | null>(null);
+  const { address: me } = useMist();
   const used = agent.dailyLimit ? Math.min(100, (agent.spentToday / agent.dailyLimit) * 100) : 0;
 
   const savePolicy = () =>
@@ -271,6 +273,16 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   const sweep = () =>
     runTask(`Sweeping ${agent.name} inbox`, ['Proving on the server', 'Relayer submitting'], async () => {
       await api(`/api/agents/${agent.id}/sweep`, { method: 'POST' });
+      await onChange();
+    });
+
+  const outUnits = out ? t.parse(out.amount) ?? 0n : 0n;
+  const held = t.parse(agent.balanceUsdc) ?? 0n;
+  const withdrawOut = () =>
+    runTask(`Withdrawing from ${agent.name}`, ['Agent wallet signing'], async () => {
+      if (!out) return;
+      await api(`/api/agents/${agent.id}/withdraw`, { method: 'POST', body: JSON.stringify(out) });
+      setOut(null);
       await onChange();
     });
 
@@ -401,6 +413,42 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
           <button className="btn sm ghost" onClick={() => setEditing(true)} disabled={!!task}>
             Edit caps
           </button>
+          <button className="btn sm ghost" onClick={() => setOut({ to: '', amount: '' })} disabled={!!task || held === 0n}>
+            Withdraw
+          </button>
+        </div>
+      )}
+
+      {out && (
+        <div className="stack-sm">
+          <span className="field">Withdraw from the agent wallet</span>
+          <div className="input-suffix">
+            <input className="input mono" placeholder="0x… recipient" value={out.to} onChange={(e) => setOut({ ...out, to: e.target.value.trim() })} aria-label={`Withdraw ${agent.name} to`} />
+            <span>
+              <button className="iconbtn" onClick={() => me && setOut({ ...out, to: me })} disabled={!me}>
+                my wallet
+              </button>
+            </span>
+          </div>
+          <div className="input-suffix">
+            <input className="input" inputMode="decimal" placeholder="Amount" value={out.amount} onChange={(e) => setOut({ ...out, amount: e.target.value })} aria-label={`Withdraw ${agent.name} amount`} />
+            <span>
+              <button className="iconbtn" onClick={() => setOut({ ...out, amount: agent.balanceUsdc })}>
+                max
+              </button>
+            </span>
+          </div>
+          <div className="row">
+            <button className="btn sm" onClick={withdrawOut} disabled={!!task || !isAddress(out.to) || outUnits <= 0n || outUnits > held}>
+              Withdraw {outUnits > 0n ? `${t.format(outUnits)} ${t.symbol}` : ''}
+            </button>
+            <button className="btn sm ghost" onClick={() => setOut(null)}>
+              Cancel
+            </button>
+          </div>
+          <span className="faint" style={{ fontSize: 12 }}>
+            A transfer from the agent&apos;s own wallet, signed by its key. Caps limit the agent, not you.
+          </span>
         </div>
       )}
 

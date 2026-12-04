@@ -29,7 +29,8 @@ In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 1. **Get 100 test USDC** and **Shield into MIST**. **Withdraw privately** sends shielded funds to any address.
 2. **MCP access → New key**. Paste the MCP block into Claude Desktop, Claude Code or OpenCode; the key is shown once.
 3. **Spawn anonymous agent**: pick a name, a budget and its caps, and optionally bind it to a device name and agent path. Your browser proves one withdrawal into the agent's new wallet.
-4. Ask the agent to fetch `/api/x402/demo/weather`: it pays 0.01 USDC over x402 and gets the data. An MCP host whose device and path match no agent gets a new one, which you fund from its card.
+4. **Withdraw** on an agent's card moves its tokens to any address.
+5. Ask the agent to fetch `/api/x402/demo/weather`: it pays 0.01 USDC over x402 and gets the data. An MCP host whose device and path match no agent gets a new one, which you fund from its card.
 
 `scripts/dev.sh down` stops anvil and keeps its state. `scripts/dev.sh reset` wipes the chain and the database. Clear the site's data in the browser after a reset, because the browser's notes belong to the old chain.
 
@@ -61,6 +62,7 @@ cd mcp && npm run typecheck && npm test
 | `PATCH /api/agents/:id/policy` | console | Update `maxPerTx` / `dailyLimit` (USDC) |
 | `POST /api/agents/:id/fund` | console | Log a treasury withdrawal into the agent, read from its receipt |
 | `POST /api/agents/:id/sweep` | console | Withdraw the agent's shielded inbox to its EOA |
+| `POST /api/agents/:id/withdraw` | console | Owner moves `{ to, amount }` out of the agent's wallet; the agent's caps do not apply |
 | `PATCH /api/agents/:id/binding` | console | Bind to `{ device, path }`, or unbind with both empty |
 | `GET`, `POST /api/keys`; `DELETE /api/keys/:id` | console | List, create (returned once) and revoke MCP API keys |
 | `GET /api/mcp/info` | API key | Chain, token and whether ENS tools apply |
