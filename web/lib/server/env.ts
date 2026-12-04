@@ -1,0 +1,69 @@
+import 'server-only';
+import path from 'node:path';
+import type { Hex } from 'viem';
+import type { PublicConfig } from '@/lib/shared/config';
+
+function need(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`${name} is not set: run scripts/dev.sh up, or fill web/.env.local`);
+  return v;
+}
+
+const opt = (name: string, fallback: string) => process.env[name] || fallback;
+
+let cached: ReturnType<typeof read> | undefined;
+
+function read() {
+  const chainId = Number(opt('MIST_CHAIN_ID', '296'));
+  return {
+    rpcUrl: need('HEDERA_RPC_URL'),
+    chainId,
+    chainName: opt('MIST_CHAIN_NAME', chainId === 296 ? 'Hedera Testnet' : chainId === 31337 ? 'Anvil' : `Chain ${chainId}`),
+    nativeSymbol: opt('NATIVE_SYMBOL', chainId === 296 ? 'HBAR' : 'ETH'),
+    explorerUrl: process.env.EXPLORER_URL || (chainId === 296 ? 'https://hashscan.io/testnet' : null),
+    startBlock: BigInt(opt('MIST_START_BLOCK', '0')),
+    book: {
+      chamber: need('MIST_CHAMBER_ADDRESS') as Hex,
+      registrar: need('MIST_REGISTRAR_ADDRESS') as Hex,
+      reserve: need('MIST_RESERVE_ADDRESS') as Hex,
+      token: need('USDC_ADDRESS') as Hex,
+      verifier: opt('MIST_VERIFIER_ADDRESS', '0x0000000000000000000000000000000000000000') as Hex,
+    },
+    relayerKey: need('GAS_RELAYER_KEY') as Hex,
+    reserveAdminKey: need('RESERVE_ADMIN_KEY') as Hex,
+    gasDrip: opt('GAS_DRIP', '0.05'),
+    ens: {
+      rpcUrl: need('SEPOLIA_RPC_URL'),
+      chainId: Number(opt('ENS_CHAIN_ID', '11155111')),
+      parent: need('ENS_PARENT_NAME'),
+      resolver: need('ENS_RESOLVER_ADDRESS') as Hex,
+      operatorKey: need('ENS_OPERATOR_KEY') as Hex,
+    },
+    keySecret: need('KEY_ENCRYPTION_SECRET'),
+    x402PayTo: (process.env.X402_PAY_TO || null) as Hex | null,
+    databasePath: opt('DATABASE_PATH', path.resolve(process.cwd(), '.data/agents.db')),
+    devWallet: process.env.DEV_WALLET === 'true',
+    mcpServerPath: opt('MCP_SERVER_PATH', path.resolve(process.cwd(), '../mcp/dist/index.js')),
+    publicUrl: opt('PUBLIC_URL', 'http://localhost:3000'),
+  };
+}
+
+export function env() {
+  return (cached ??= read());
+}
+
+export function publicConfig(): PublicConfig {
+  const e = env();
+  return {
+    chainId: e.chainId,
+    chainName: e.chainName,
+    rpcUrl: e.rpcUrl,
+    nativeSymbol: e.nativeSymbol,
+    explorerUrl: e.explorerUrl,
+    startBlock: e.startBlock.toString(),
+    book: e.book,
+    ensParent: e.ens.parent,
+    devWallet: e.devWallet,
+    mcp: { serverPath: e.mcpServerPath, apiUrl: e.publicUrl },
+  };
+}
