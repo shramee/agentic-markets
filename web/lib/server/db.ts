@@ -9,7 +9,10 @@ export type TxType = 'fund' | 'x402' | 'private_pay' | 'transfer';
 export interface AgentRow {
   id: string;
   owner_hash: string;
-  ens_subname: string;
+  /** Unique per owner: 3–32 of a-z, 0-9 and inner hyphens. */
+  name: string;
+  /** `<name>.<parent>` when ENS is on, else null. */
+  ens_subname: string | null;
   address: string;
   encrypted_private_key: string;
   api_key_hash: string;
@@ -37,7 +40,8 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
   owner_hash TEXT NOT NULL,
-  ens_subname TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  ens_subname TEXT UNIQUE,
   address TEXT NOT NULL,
   encrypted_private_key TEXT NOT NULL,
   api_key_hash TEXT NOT NULL UNIQUE,
@@ -46,9 +50,9 @@ CREATE TABLE IF NOT EXISTS agents (
   spent_today INTEGER NOT NULL DEFAULT 0,
   last_reset_at TEXT NOT NULL,
   mist_wallet TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  UNIQUE (owner_hash, name)
 );
-CREATE INDEX IF NOT EXISTS agents_owner ON agents(owner_hash);
 CREATE TABLE IF NOT EXISTS tx_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   agent_id TEXT NOT NULL REFERENCES agents(id),
@@ -85,8 +89,68 @@ export function db(): DatabaseSync {
   mkdirSync(path.dirname(file), { recursive: true });
   const d = new DatabaseSync(file);
   d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-  d.exec(SCHEMA);
+  migrate(d);
   return (g.__agentsDb = d);
+}
+
+/**
+ * Schema versions, kept in `PRAGMA user_version`. A database from before
+ * versioning (agents keyed by ENS name) reads as 1. A table rebuild creates
+ * the new table, copies, drops the old one and renames, so other tables'
+ * foreign keys keep pointing at `agents`.
+ */
+const MIGRATIONS: Record<number, (d: DatabaseSync) => void> = {
+  // Agents get a name of their own; their ENS subname becomes optional.
+  2: (d) => {
+    d.exec(`
+      CREATE TABLE agents_new (
+        id TEXT PRIMARY KEY,
+        owner_hash TEXT NOT NULL,
+        name TEXT NOT NULL,
+        ens_subname TEXT UNIQUE,
+        address TEXT NOT NULL,
+        encrypted_private_key TEXT NOT NULL,
+        api_key_hash TEXT NOT NULL UNIQUE,
+        max_per_tx INTEGER NOT NULL,
+        daily_limit INTEGER NOT NULL,
+        spent_today INTEGER NOT NULL DEFAULT 0,
+        last_reset_at TEXT NOT NULL,
+        mist_wallet TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        UNIQUE (owner_hash, name)
+      );
+      INSERT INTO agents_new (id, owner_hash, name, ens_subname, address, encrypted_private_key, api_key_hash,
+        max_per_tx, daily_limit, spent_today, last_reset_at, mist_wallet, created_at)
+      SELECT id, owner_hash, substr(ens_subname, 1, instr(ens_subname, '.') - 1), ens_subname, address,
+        encrypted_private_key, api_key_hash, max_per_tx, daily_limit, spent_today, last_reset_at, mist_wallet, created_at
+      FROM agents;
+      DROP TABLE agents;
+      ALTER TABLE agents_new RENAME TO agents;
+    `);
+  },
+};
+const VERSION = Math.max(...Object.keys(MIGRATIONS).map(Number));
+
+function migrate(d: DatabaseSync) {
+  let version = (d.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  const fresh = !d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents'").get();
+  if (fresh) {
+    d.exec(SCHEMA);
+    version = VERSION;
+  } else if (version === 0) {
+    version = 1;
+  }
+  d.exec('PRAGMA foreign_keys = OFF; BEGIN;');
+  try {
+    for (let v = version + 1; v <= VERSION; v++) MIGRATIONS[v](d);
+    d.exec(SCHEMA); // tables added since, if missing
+    d.exec(`PRAGMA user_version = ${version > VERSION ? version : VERSION}; COMMIT;`);
+  } catch (e) {
+    d.exec('ROLLBACK;');
+    throw e;
+  } finally {
+    d.exec('PRAGMA foreign_keys = ON;');
+  }
 }
 
 export const now = () => new Date().toISOString();
