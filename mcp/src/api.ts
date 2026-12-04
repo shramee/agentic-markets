@@ -2,6 +2,8 @@
 export interface ApiConfig {
   url: string;
   apiKey: string;
+  /** Extra headers per call, e.g. the host identity that picks the agent. */
+  headers?: () => Promise<Record<string, string>>;
   fetch?: typeof fetch;
 }
 
@@ -20,7 +22,11 @@ export function api(cfg: ApiConfig) {
   return async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
     const res = await f(`${base}${path}`, {
       method,
-      headers: { authorization: `Bearer ${cfg.apiKey}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: {
+        authorization: `Bearer ${cfg.apiKey}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(cfg.headers ? await cfg.headers() : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
