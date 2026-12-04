@@ -5,7 +5,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { rand } from '@mistcash/sdk';
 import { fromUnits } from '@/lib/shared/config';
 import { ownerName, seal, type NoteOpening } from '@/lib/shared/receive';
-import { parseToken, sendFrom, tokenInfo } from '../chain';
+import { balances, formatToken, parseToken, sendFrom, tokenInfo } from '../chain';
 import { db, now, type AgentRow } from '../db';
 import { env } from '../env';
 import { agentClient, agentKey } from '../mist';
@@ -43,19 +43,39 @@ export function deliver(name: string, envelope: unknown) {
   db().prepare('INSERT INTO inbox (ens_name, envelope, created_at) VALUES (?, ?, ?)').run(name.toLowerCase(), JSON.stringify(envelope), now());
 }
 
+/** A token transfer signed by the agent's key; returns the tx hash. */
+async function transferFrom(agent: AgentRow, to: string, amount: number): Promise<Hex> {
+  const account = privateKeyToAccount(agentKey(agent));
+  const sent = await sendFrom(account, {
+    to: env().book.token,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(to), BigInt(amount)] }),
+  });
+  return sent.receipt.transactionHash;
+}
+
 export const PaymentService = {
   /** A USDC transfer from the agent's EOA: `send_usdc`, or an x402 settlement. */
   async transfer(agent: AgentRow, to: string, amountUsdc: string | number, type: 'transfer' | 'x402' = 'transfer') {
     if (!isAddress(to)) throw new PolicyError(`Not an address: ${to}`, 0);
     const amount = await units(amountUsdc);
     await enforce(agent, amount);
-    const account = privateKeyToAccount(agentKey(agent));
-    const sent = await sendFrom(account, {
-      to: env().book.token,
-      data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(to), BigInt(amount)] }),
-    });
-    const txHash = sent.receipt.transactionHash;
+    const txHash = await transferFrom(agent, to, amount);
     AgentService.recordSpend(AgentService.get(agent.id)!, type, getAddress(to), amount, txHash);
+    return { txHash, amount };
+  },
+
+  /**
+   * The owner takes tokens out of the agent's wallet. It is the owner acting,
+   * not the agent, so the agent's caps do not apply and today's spend is unchanged.
+   */
+  async ownerWithdraw(agent: AgentRow, to: string, amountTokens: string | number) {
+    if (!isAddress(to)) throw new PolicyError(`Not an address: ${to}`, 0);
+    const amount = await units(amountTokens);
+    if (amount <= 0) throw new PolicyError('Enter an amount above zero.', 0);
+    const { usdc } = await balances(agent.address as Hex);
+    if (BigInt(amount) > usdc) throw new PolicyError(`The agent holds ${await formatToken(usdc)}.`, 0);
+    const txHash = await transferFrom(agent, to, amount);
+    AgentService.log(agent.id, 'withdraw', getAddress(to), amount, txHash);
     return { txHash, amount };
   },
 
