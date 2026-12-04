@@ -146,7 +146,7 @@ function Shell() {
           <div className="console-grid">
             <TreasuryPanel />
             <AgentFleet />
-            <PayEns />
+            {config.ensParent && <PayEns />}
           </div>
         )}
       </main>

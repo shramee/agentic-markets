@@ -3,7 +3,7 @@ import { AgentService } from '@/lib/server/services/agent';
 import { parseToken } from '@/lib/server/chain';
 
 interface CreateBody {
-  subname: string;
+  name: string;
   maxPerTx: string | number;
   dailyLimit: string | number;
 }
@@ -20,7 +20,7 @@ export const POST = handle(async (req: Request) => {
     throw new HttpError(400, 'maxPerTx and dailyLimit are USDC amounts.');
   }
   try {
-    const created = await AgentService.create({ ownerHash, label: String(b.subname ?? '').toLowerCase(), maxPerTx, dailyLimit });
+    const created = await AgentService.create({ ownerHash, name: String(b.name ?? '').toLowerCase(), maxPerTx, dailyLimit });
     return json(created, { status: 201 });
   } catch (e) {
     throw new HttpError(400, (e as Error).message);

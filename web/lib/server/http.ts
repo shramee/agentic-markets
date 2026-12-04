@@ -30,6 +30,8 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, { status: e.status });
       if (e instanceof PolicyError) return json({ error: e.message, remainingDailyLimit: e.remaining }, { status: 403 });
+      const status = (e as { status?: unknown }).status;
+      if (typeof status === 'number' && status >= 400 && status < 500) return json({ error: (e as Error).message }, { status });
       console.error(e);
       return json({ error: (e as Error).message ?? 'Internal error' }, { status: 500 });
     }

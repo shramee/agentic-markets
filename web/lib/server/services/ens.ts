@@ -7,7 +7,7 @@ import { createPublicClient, createWalletClient, defineChain, http, parseAbi, ze
 import { privateKeyToAccount } from 'viem/accounts';
 import { namehash, normalizeName, subname, validLabel } from '@/lib/shared/names';
 import { MIST_RECEIVE_KEY, REVIEWS_KEY, decodeReceive, decodeReviews, type MistReceive, type Review } from '@/lib/shared/receive';
-import { env } from '../env';
+import { ensEnv } from '../env';
 
 const resolverAbi = parseAbi([
   'function registerSubname(bytes32 parent, string label, address a, string[] keys, string[] values) returns (bytes32)',
@@ -29,7 +29,7 @@ export interface Resolved {
 
 let clients: ReturnType<typeof make> | undefined;
 function make() {
-  const e = env().ens;
+  const e = ensEnv();
   const chain = defineChain({
     id: e.chainId,
     name: e.chainId === 11155111 ? 'Sepolia' : `ENS chain ${e.chainId}`,
@@ -62,38 +62,38 @@ function write(fn: () => Promise<Hex>): Promise<Hex> {
   return next;
 }
 
-const parentNode = () => namehash(env().ens.parent);
-const isManaged = (name: string) => name.endsWith(`.${env().ens.parent}`) && validLabel(name.slice(0, -env().ens.parent.length - 1));
+const parentNode = () => namehash(ensEnv().parent);
+const isManaged = (name: string) => name.endsWith(`.${ensEnv().parent}`) && validLabel(name.slice(0, -ensEnv().parent.length - 1));
 
 export const EnsService = {
-  parent: () => env().ens.parent,
+  parent: () => ensEnv().parent,
 
   async isTaken(label: string): Promise<boolean> {
-    const node = namehash(subname(label, env().ens.parent));
-    const parent = await ens().pub.readContract({ address: env().ens.resolver, abi: resolverAbi, functionName: 'parentOf', args: [node] });
+    const node = namehash(subname(label, ensEnv().parent));
+    const parent = await ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName: 'parentOf', args: [node] });
     return parent !== zeroHash;
   },
 
   /** Register `<label>.<parent>` with its address and text records. */
   async register(label: string, address: Hex, texts: Record<string, string>): Promise<string> {
     if (!validLabel(label)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
-    if (await EnsService.isTaken(label)) throw new Error(`${subname(label, env().ens.parent)} is taken.`);
+    if (await EnsService.isTaken(label)) throw new Error(`${subname(label, ensEnv().parent)} is taken.`);
     const keys = Object.keys(texts);
     await write(() =>
       ens().wallet.writeContract({
-        address: env().ens.resolver,
+        address: ensEnv().resolver,
         abi: resolverAbi,
         functionName: 'registerSubname',
         args: [parentNode(), label, address, keys, keys.map((k) => texts[k])],
       }),
     );
-    return subname(label, env().ens.parent);
+    return subname(label, ensEnv().parent);
   },
 
   async setText(name: string, key: string, value: string): Promise<Hex> {
     if (!isManaged(name)) throw new Error(`${name} is not managed here.`);
     return write(() =>
-      ens().wallet.writeContract({ address: env().ens.resolver, abi: resolverAbi, functionName: 'setText', args: [namehash(name), key, value] }),
+      ens().wallet.writeContract({ address: ensEnv().resolver, abi: resolverAbi, functionName: 'setText', args: [namehash(name), key, value] }),
     );
   },
 
@@ -103,9 +103,9 @@ export const EnsService = {
     if (isManaged(name)) {
       const node = namehash(name);
       const read = (functionName: 'addr' | 'parentOf') =>
-        ens().pub.readContract({ address: env().ens.resolver, abi: resolverAbi, functionName, args: [node] });
+        ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName, args: [node] });
       const text = (key: string) =>
-        ens().pub.readContract({ address: env().ens.resolver, abi: resolverAbi, functionName: 'text', args: [node, key] });
+        ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName: 'text', args: [node, key] });
       const [parent, address, receive, reviews] = await Promise.all([read('parentOf'), read('addr'), text(MIST_RECEIVE_KEY), text(REVIEWS_KEY)]);
       if (parent === zeroHash) return null;
       return {

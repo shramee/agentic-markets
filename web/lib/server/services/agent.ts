@@ -4,6 +4,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { bytesToHex, parseEther, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { validLabel } from '@/lib/shared/names';
 import { encodeReceive, open, MIST_RECEIVE_KEY, REVIEWS_KEY, type Envelope } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
 import { balances, formatToken, mistChain, sendFrom } from '../chain';
@@ -16,14 +17,15 @@ import { remaining, spentToday, validLimits } from './policy';
 
 export interface CreateAgentInput {
   ownerHash: string;
-  label: string;
+  name: string;
   maxPerTx: number;
   dailyLimit: number;
 }
 
 export interface AgentView {
   id: string;
-  ensSubname: string;
+  name: string;
+  ensSubname: string | null;
   address: Hex;
   maxPerTx: number;
   dailyLimit: number;
@@ -45,7 +47,7 @@ export const AgentService = {
     return db().prepare('SELECT * FROM agents WHERE api_key_hash = ?').get(sha256(apiKey)) as AgentRow | undefined;
   },
 
-  byName(name: string): AgentRow | undefined {
+  byEnsName(name: string): AgentRow | undefined {
     return db().prepare('SELECT * FROM agents WHERE ens_subname = ?').get(name.toLowerCase()) as AgentRow | undefined;
   },
 
@@ -53,30 +55,37 @@ export const AgentService = {
     return db().prepare('SELECT * FROM agents WHERE owner_hash = ? ORDER BY created_at DESC').all(ownerHash) as unknown as AgentRow[];
   },
 
-  /** Fresh EOA + `<label>.<parent>` subname + policy + gas. Returns the API key once. */
+  /** Fresh EOA + policy + gas, and `<name>.<parent>` when ENS is on. Returns the API key once. */
   async create(input: CreateAgentInput) {
     const limitsError = validLimits(input.maxPerTx, input.dailyLimit);
     if (limitsError) throw new Error(limitsError);
+    if (!validLabel(input.name)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
+    if (db().prepare('SELECT 1 FROM agents WHERE owner_hash = ? AND name = ?').get(input.ownerHash, input.name)) {
+      throw new Error(`You already have an agent named ${input.name}.`);
+    }
     const pk = generatePrivateKey();
     const account = privateKeyToAccount(pk);
-    const { owner, inbox } = await agentReceive(pk);
     const e = env();
-    const ensSubname = await EnsService.register(input.label, account.address, {
-      [MIST_RECEIVE_KEY]: encodeReceive({ chainId: e.chainId, reserve: e.book.reserve, owner, inbox: bytesToHex(inbox.publicKey) }),
-      [REVIEWS_KEY]: '[]',
-    });
+    let ensSubname: string | null = null;
+    if (e.ens) {
+      const { owner, inbox } = await agentReceive(pk);
+      ensSubname = await EnsService.register(input.name, account.address, {
+        [MIST_RECEIVE_KEY]: encodeReceive({ chainId: e.chainId, reserve: e.book.reserve, owner, inbox: bytesToHex(inbox.publicKey) }),
+        [REVIEWS_KEY]: '[]',
+      });
+    }
     const apiKey = newApiKey();
     const id = randomUUID();
     const at = now();
     db()
       .prepare(
-        `INSERT INTO agents (id, owner_hash, ens_subname, address, encrypted_private_key, api_key_hash,
+        `INSERT INTO agents (id, owner_hash, name, ens_subname, address, encrypted_private_key, api_key_hash,
           max_per_tx, daily_limit, spent_today, last_reset_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(id, input.ownerHash, ensSubname, account.address, encrypt(pk), sha256(apiKey), input.maxPerTx, input.dailyLimit, at, at);
+      .run(id, input.ownerHash, input.name, ensSubname, account.address, encrypt(pk), sha256(apiKey), input.maxPerTx, input.dailyLimit, at, at);
     await AgentService.dripGas(account.address);
-    return { agentId: id, ensSubname, address: account.address, apiKey };
+    return { agentId: id, name: input.name, ensSubname, address: account.address, apiKey };
   },
 
   /** Native gas from the relayer, so the agent can sign its own transfers. */
@@ -116,6 +125,7 @@ export const AgentService = {
 
   /** Read the agent's inbox and add every payment sealed to it as a shielded note. */
   async syncInbox(agent: AgentRow) {
+    if (!agent.ens_subname) return agent;
     const envelopes = db().prepare('SELECT envelope FROM inbox WHERE ens_name = ? ORDER BY id').all(agent.ens_subname) as { envelope: string }[];
     if (!envelopes.length) return agent;
     const { secretKey } = (await agentReceive(agentKey(agent))).inbox;
@@ -145,7 +155,7 @@ export const AgentService = {
     await ensureMember();
     try {
       const { receipt } = await client.spend({ id: ME, reserve: env().book.reserve, amount: 0n, withdraw: amount, withdrawTo: account.address });
-      AgentService.log(agent.id, 'fund', `${agent.ens_subname} inbox`, Number(amount), receipt.transactionHash);
+      AgentService.log(agent.id, 'fund', `${agent.name} inbox`, Number(amount), receipt.transactionHash);
       return { txHash: receipt.transactionHash, amount };
     } finally {
       save();
@@ -158,6 +168,7 @@ export const AgentService = {
     const { formatEther } = await import('viem');
     return {
       id: synced.id,
+      name: synced.name,
       ensSubname: synced.ens_subname,
       address: synced.address as Hex,
       maxPerTx: synced.max_per_tx,

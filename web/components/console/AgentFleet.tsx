@@ -20,7 +20,8 @@ interface TxLog {
 
 interface Agent {
   id: string;
-  ensSubname: string;
+  name: string;
+  ensSubname: string | null;
   address: Hex;
   maxPerTx: number;
   dailyLimit: number;
@@ -34,7 +35,8 @@ interface Agent {
 
 interface Created {
   agentId: string;
-  ensSubname: string;
+  name: string;
+  ensSubname: string | null;
   address: Hex;
   apiKey: string;
 }
@@ -122,7 +124,7 @@ export function AgentFleet() {
 function SpawnModal({ onClose }: { onClose: () => void }) {
   const t = useToken();
   const { config, shielded, runTask, treasury, api, task, error } = useMist();
-  const [form, setForm] = useState({ subname: '', fundAmount: '10', maxPerTx: '1', dailyLimit: '5' });
+  const [form, setForm] = useState({ name: '', fundAmount: '10', maxPerTx: '1', dailyLimit: '5' });
   const [created, setCreated] = useState<Created | null>(null);
   const [funded, setFunded] = useState<Hex | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
@@ -136,15 +138,15 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   } catch {
     problem = 'Amounts look like 2.5.';
   }
-  if (!problem && form.subname && !validLabel(form.subname)) problem = 'Names are 3–32 characters: a-z, 0-9 and inner hyphens.';
+  if (!problem && form.name && !validLabel(form.name)) problem = 'Names are 3–32 characters: a-z, 0-9 and inner hyphens.';
   if (!problem && fund > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}.`;
 
   const spawn = async () => {
     const stages = ['Creating wallet & ENS name', ...(fund > 0n ? [...JOIN, ...SPEND, 'Logging the funding'] : [])];
-    await runTask(`Spawning ${form.subname}.${config.ensParent}`, stages, async (step) => {
+    await runTask(`Spawning ${form.name}`, stages, async (step) => {
       const c = await api<Created>('/api/agents', {
         method: 'POST',
-        body: JSON.stringify({ subname: form.subname, maxPerTx: form.maxPerTx, dailyLimit: form.dailyLimit }),
+        body: JSON.stringify({ name: form.name, maxPerTx: form.maxPerTx, dailyLimit: form.dailyLimit }),
       });
       // Keep the key on screen even if funding fails: it is shown only once.
       setCreated(c);
@@ -170,10 +172,10 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
         {!created ? (
           <div className="panel-body">
             <label className="field">
-              Subname
-              <div className="input-suffix">
-                <input className="input" value={form.subname} onChange={(e) => setForm({ ...form, subname: e.target.value.toLowerCase() })} placeholder="research-bot" autoFocus />
-                <span>.{config.ensParent}</span>
+              Name
+              <div className={config.ensParent ? 'input-suffix' : ''}>
+                <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value.toLowerCase() })} placeholder="research-bot" autoFocus />
+                {config.ensParent && <span>.{config.ensParent}</span>}
               </div>
             </label>
             <label className="field">
@@ -203,15 +205,15 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
               The server makes a fresh wallet and its ENS name. Your browser then proves one withdrawal from the treasury into
               that wallet, and a relayer submits it, so the agent has no on-chain link to you.
             </p>
-            {problem && form.subname && <div className="notice">{problem}</div>}
-            <button className="btn coral block" disabled={!!task || !form.subname || !!problem} onClick={spawn}>
+            {problem && form.name && <div className="notice">{problem}</div>}
+            <button className="btn coral block" disabled={!!task || !form.name || !!problem} onClick={spawn}>
               Spawn and fund {fund > 0n ? `${fromUnits(fund, t.decimals)} ${t.symbol}` : ''}
             </button>
           </div>
         ) : (
           <div className="panel-body">
             <div className={`notice ${funded ? 'ok' : error ? 'error' : ''}`}>
-              <strong>{created.ensSubname}</strong>{' '}
+              <strong>{created.ensSubname ?? created.name}</strong>{' '}
               {funded ? (
                 <>
                   is funded. <TxLink hash={funded} />
@@ -250,7 +252,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   const used = agent.dailyLimit ? Math.min(100, (agent.spentToday / agent.dailyLimit) * 100) : 0;
 
   const savePolicy = () =>
-    runTask(`Updating ${agent.ensSubname} caps`, ['Saving policy'], async () => {
+    runTask(`Updating ${agent.name} caps`, ['Saving policy'], async () => {
       await api(`/api/agents/${agent.id}/policy`, { method: 'PATCH', body: JSON.stringify(policy) });
       setEditing(false);
       await onChange();
@@ -258,7 +260,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
 
   const fund = async () => {
     const amount = toUnits(topUp || '0', t.decimals);
-    await runTask(`Topping up ${agent.ensSubname}`, [...JOIN, ...SPEND, 'Logging the funding'], async (step) => {
+    await runTask(`Topping up ${agent.name}`, [...JOIN, ...SPEND, 'Logging the funding'], async (step) => {
       if (!treasury) throw new Error('Unlock your MIST identity first.');
       const txHash = await treasury.fundAgentWallet(agent.address, amount);
       step('Logging the funding');
@@ -269,13 +271,13 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   };
 
   const sweep = () =>
-    runTask(`Sweeping ${agent.ensSubname} inbox`, ['Proving on the server', 'Relayer submitting'], async () => {
+    runTask(`Sweeping ${agent.name} inbox`, ['Proving on the server', 'Relayer submitting'], async () => {
       await api(`/api/agents/${agent.id}/sweep`, { method: 'POST' });
       await onChange();
     });
 
   const rotate = () =>
-    runTask(`New key for ${agent.ensSubname}`, ['Issuing key'], async () => {
+    runTask(`New key for ${agent.name}`, ['Issuing key'], async () => {
       const { apiKey } = await api<{ apiKey: string }>(`/api/agents/${agent.id}/rotate-key`, { method: 'POST' });
       setNewKey(apiKey);
     });
@@ -289,7 +291,8 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
     <article className="agent">
       <header className="agent-head">
         <div>
-          <h3>{agent.ensSubname}</h3>
+          <h3>{agent.name}</h3>
+          {agent.ensSubname && <div className="faint" style={{ fontSize: 12 }}>{agent.ensSubname}</div>}
           <AddressLink address={agent.address} />
         </div>
         <span className="tag azure">

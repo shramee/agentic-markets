@@ -5,6 +5,7 @@ import { formatToken, tokenInfo } from '@/lib/server/chain';
 export const GET = handle(async (req: Request) => {
   const v = await AgentService.view(agentAuth(req));
   return json({
+    name: v.name,
     ensSubname: v.ensSubname,
     address: v.address,
     balanceUsdc: v.balanceUsdc,

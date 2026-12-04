@@ -8,14 +8,16 @@
 #   scripts/dev.sh reset   Stop anvil and delete chain state and the app database
 #   scripts/dev.sh status  Print the deployment
 #
-# MIST_DIR points at the MIST workbench (default ~/www/mist).
+# MIST_DIR points at the MIST workbench (default ~/www/mist). ENS=1 also
+# deploys the agent resolver and turns ENS on (parent ENS_PARENT_NAME).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIST_DIR="${MIST_DIR:-$HOME/www/mist}"
 DEV="$ROOT/.dev"
 RPC_URL="http://127.0.0.1:8545"
 CHAIN_ID=31337
-ENS_PARENT_NAME="${ENS_PARENT_NAME:-mistagents.eth}"
+ENS_PARENT_NAME="${ENS_PARENT_NAME:-agent.mistcash.eth}"
+ENS="${ENS:-}"
 
 # anvil dev accounts (public, test-only keys)
 DEPLOYER_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 # 0: MIST deployer, reserve admin
@@ -67,7 +69,7 @@ deploy_ours() {
     cast send "$reserve" 'setAssetMinDeposit(address,uint256)' "$usdc" 1 \
       --private-key "$DEPLOYER_KEY" --rpc-url "$RPC_URL" >/dev/null
   fi
-  if ! has_code "$resolver"; then
+  if [[ -n "$ENS" ]] && ! has_code "$resolver"; then
     echo "== deploying AgentResolver ($ENS_PARENT_NAME)"
     resolver=$(create AgentResolver "$DEPLOYER_KEY")
     parent=$(cast namehash "$ENS_PARENT_NAME")
@@ -92,17 +94,21 @@ MIST_VERIFIER_ADDRESS=$(book verifier)
 USDC_ADDRESS=$(book usdc)
 GAS_RELAYER_KEY=$RELAYER_KEY
 RESERVE_ADMIN_KEY=$DEPLOYER_KEY
-SEPOLIA_RPC_URL=$RPC_URL
-ENS_CHAIN_ID=$CHAIN_ID
-ENS_PARENT_NAME=$ENS_PARENT_NAME
-ENS_RESOLVER_ADDRESS=$(book resolver)
-ENS_OPERATOR_KEY=$OPERATOR_KEY
 KEY_ENCRYPTION_SECRET=$(cat "$DEV/secret")
 X402_PAY_TO=$MERCHANT
 DATABASE_PATH=$DEV/agents.db
 DEV_WALLET=true
 EOF
-  echo "== wrote web/.env.local"
+  if [[ -n "$ENS" ]]; then
+    cat >>"$ROOT/web/.env.local" <<EOF
+SEPOLIA_RPC_URL=$RPC_URL
+ENS_CHAIN_ID=$CHAIN_ID
+ENS_PARENT_NAME=$ENS_PARENT_NAME
+ENS_RESOLVER_ADDRESS=$(book resolver)
+ENS_OPERATOR_KEY=$OPERATOR_KEY
+EOF
+  fi
+  echo "== wrote web/.env.local${ENS:+ (ENS on: $ENS_PARENT_NAME)}"
 }
 
 case "${1:-up}" in
@@ -132,7 +138,6 @@ case "${1:-up}" in
   status)
     [[ -f "$DEV/book.json" ]] || die "no deployment yet: scripts/dev.sh up"
     jq . "$DEV/book.json"
-    echo "parent:    $ENS_PARENT_NAME"
     echo "rpc:       $RPC_URL (chain $CHAIN_ID)"
     ;;
   *) sed -n 3,11p "$0"; exit 1 ;;

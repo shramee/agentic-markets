@@ -13,6 +13,26 @@ const opt = (name: string, fallback: string) => process.env[name] || fallback;
 
 let cached: ReturnType<typeof read> | undefined;
 
+/** ENS is on when its parent name, resolver, operator key and RPC are all set. */
+function readEns() {
+  const names = ['SEPOLIA_RPC_URL', 'ENS_PARENT_NAME', 'ENS_RESOLVER_ADDRESS', 'ENS_OPERATOR_KEY'];
+  if (!names.every((n) => process.env[n])) return null;
+  return {
+    rpcUrl: need('SEPOLIA_RPC_URL'),
+    chainId: Number(opt('ENS_CHAIN_ID', '11155111')),
+    parent: need('ENS_PARENT_NAME'),
+    resolver: need('ENS_RESOLVER_ADDRESS') as Hex,
+    operatorKey: need('ENS_OPERATOR_KEY') as Hex,
+  };
+}
+
+/** ENS settings, or an error for routes that need them. */
+export function ensEnv() {
+  const ens = env().ens;
+  if (!ens) throw Object.assign(new Error('ENS is not configured on this server.'), { status: 404 });
+  return ens;
+}
+
 function read() {
   const chainId = Number(opt('MIST_CHAIN_ID', '296'));
   return {
@@ -32,13 +52,7 @@ function read() {
     relayerKey: need('GAS_RELAYER_KEY') as Hex,
     reserveAdminKey: need('RESERVE_ADMIN_KEY') as Hex,
     gasDrip: opt('GAS_DRIP', '0.05'),
-    ens: {
-      rpcUrl: need('SEPOLIA_RPC_URL'),
-      chainId: Number(opt('ENS_CHAIN_ID', '11155111')),
-      parent: need('ENS_PARENT_NAME'),
-      resolver: need('ENS_RESOLVER_ADDRESS') as Hex,
-      operatorKey: need('ENS_OPERATOR_KEY') as Hex,
-    },
+    ens: readEns(),
     keySecret: need('KEY_ENCRYPTION_SECRET'),
     x402PayTo: (process.env.X402_PAY_TO || null) as Hex | null,
     databasePath: opt('DATABASE_PATH', path.resolve(process.cwd(), '.data/agents.db')),
@@ -65,7 +79,7 @@ export async function publicConfig(): Promise<PublicConfig> {
     explorerUrl: e.explorerUrl,
     startBlock: e.startBlock.toString(),
     book: e.book,
-    ensParent: e.ens.parent,
+    ensParent: e.ens?.parent ?? null,
     devWallet: e.devWallet,
     mcp: { serverPath: e.mcpServerPath, apiUrl: e.publicUrl },
   };

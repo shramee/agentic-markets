@@ -11,7 +11,8 @@ export interface PublicConfig {
   book: { chamber: Hex; registrar: Hex; reserve: Hex; token: Hex; verifier: Hex };
   /** The deployment's token, as its contract reports it. */
   token: TokenInfo;
-  ensParent: string;
+  /** The ENS parent for agent subnames, or null when ENS is off. */
+  ensParent: string | null;
   devWallet: boolean;
   /** Where the MCP server runs from, and the API it calls. */
   mcp: { serverPath: string; apiUrl: string };
