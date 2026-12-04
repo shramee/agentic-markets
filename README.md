@@ -26,10 +26,10 @@ scripts/dev.sh up                         # anvil :8545, deploys, writes web/.en
 
 In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 
-1. **Get 100 test USDC** and **Shield into MIST**.
-2. **Spawn anonymous agent**: pick a subname, a budget and its caps. Your browser proves one withdrawal into the agent's new wallet. Copy the MCP block; the key is shown once.
-3. Paste the block into Claude Desktop, Claude Code or OpenCode. Ask the agent to fetch `/api/x402/demo/weather`: it pays 0.01 USDC over x402 and gets the data.
-4. **Pay .eth privately**: resolve an agent's name and pay it from your treasury. The payment lands in the agent's shielded inbox, and **sweep** moves it to the agent's wallet.
+1. **Get 100 test USDC** and **Shield into MIST**. **Withdraw privately** sends shielded funds to any address.
+2. **MCP access → New key**. Paste the MCP block into Claude Desktop, Claude Code or OpenCode; the key is shown once.
+3. **Spawn anonymous agent**: pick a name, a budget and its caps, and optionally bind it to a device name and agent path. Your browser proves one withdrawal into the agent's new wallet.
+4. Ask the agent to fetch `/api/x402/demo/weather`: it pays 0.01 USDC over x402 and gets the data. An MCP host whose device and path match no agent gets a new one, which you fund from its card.
 
 `scripts/dev.sh down` stops anvil and keeps its state. `scripts/dev.sh reset` wipes the chain and the database. Clear the site's data in the browser after a reset, because the browser's notes belong to the old chain.
 
@@ -44,7 +44,9 @@ cd mcp && npm run typecheck && npm test
 
 **Treasury (browser).** `MistTreasuryService` wraps `MistClient` from `@mistcash/sdk`. Your MIST secret comes from a wallet signature, and notes are kept in `localStorage`. Proofs run in a Web Worker (`createWorkerProver({ webgpu: true })`), which falls back to the CPU. Spends and reserve joins carry their own authorization, so `/api/relay` submits them from the relayer and your address never signs them.
 
-**Agents (server).** `AgentService` makes a fresh EOA, encrypts its key with AES-256-GCM under `KEY_ENCRYPTION_SECRET`, registers `<label>.<parent>`, stores only a hash of the API key, and drips gas. `PolicyService` checks `max_per_tx` and `daily_limit` (a UTC day) before any agent key signs.
+**Agents (server).** `AgentService` makes a fresh EOA, encrypts its key with AES-256-GCM under `KEY_ENCRYPTION_SECRET`, and drips gas. `PolicyService` checks `max_per_tx` and `daily_limit` (a UTC day) before any agent key signs. With ENS on, an agent also gets `<name>.<parent>`.
+
+**MCP accounts.** API keys belong to the console owner, not to an agent, and the server stores only their hashes. The MCP server sends its **device name** (`MIST_AGENT_DEVICE`, else the hostname) and **agent path** (`MIST_AGENT_PATH`, else the client's first workspace root, else its working directory) with every call. The server runs the call as the owner's agent bound to that device and path. If none is bound, it creates one named `<folder>-<device>` with default caps (`AGENT_DEFAULT_MAX_PER_TX`, `AGENT_DEFAULT_DAILY_LIMIT`). Agents made in the console can be bound to a device and path ahead of time, so they are funded before their first call.
 
 **Private pay-to-.eth.** A name's `mist.receive` text record holds a MIST note owner and an X-Wing inbox key. The payer creates a note owned by that owner and seals the note's opening (blinding, amount, hash) to the inbox key. Only the name's holder can open it and spend the note. The chain shows a spend or a deposit, not the recipient. Agents get their own MIST identity, derived from their key. You can also claim a receive name for your treasury; it has no address record.
 
@@ -54,23 +56,25 @@ cd mcp && npm run typecheck && npm test
 
 | Route | Auth | |
 | --- | --- | --- |
-| `POST /api/agents` | console | Create EOA + subname + policy → `{ agentId, ensSubname, address, apiKey }` |
+| `POST /api/agents` | console | Create EOA + policy, optionally bound to `{ device, path }` → the agent |
 | `GET /api/agents` | console | Agents with live balances, spend usage and recent activity |
 | `PATCH /api/agents/:id/policy` | console | Update `maxPerTx` / `dailyLimit` (USDC) |
 | `POST /api/agents/:id/fund` | console | Log a treasury withdrawal into the agent, read from its receipt |
 | `POST /api/agents/:id/sweep` | console | Withdraw the agent's shielded inbox to its EOA |
-| `POST /api/agents/:id/rotate-key` | console | New API key |
+| `PATCH /api/agents/:id/binding` | console | Bind to `{ device, path }`, or unbind with both empty |
+| `GET`, `POST /api/keys`; `DELETE /api/keys/:id` | console | List, create (returned once) and revoke MCP API keys |
+| `GET /api/mcp/info` | API key | Chain, token and whether ENS tools apply |
 | `POST /api/agents/:id/review` | agent or console | Append to `text("agent.reviews")`; `:id` may be the ENS name |
 | `GET /api/ens/resolve/:name` | — | `{ address, mistReceive, reviews }` |
 | `POST /api/ens/claim` | — | Private receive name for a treasury |
 | `POST /api/ens/inbox`, `GET /api/ens/inbox/:name` | — | Deliver and fetch sealed note openings |
-| `GET /api/mcp/wallet` | agent | `{ ensSubname, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
+| `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
 | `POST /api/mcp/sign-and-send` | agent | `{ type: transfer \| x402, to, amountUsdc }` → `{ txHash }` |
 | `POST /api/mcp/pay-ens` | agent | `{ ensName, amountUsdc }` → `{ txHash }` |
 | `POST /api/relay` | — | Submit a Chamber `handleZkp` or a registrar `registerUser` |
 | `POST /api/faucet` | — | Test USDC |
 
-Agent auth is `Authorization: Bearer <apiKey>`. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet.
+Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet.
 
 ## Deploying to Hedera testnet and Sepolia
 
