@@ -4,11 +4,14 @@ import { parseToken } from '@/lib/server/chain';
 
 interface CreateBody {
   name: string;
+  /** Optional MCP host binding: the agent this device and path will run as. */
+  device?: string;
+  path?: string;
   maxPerTx: string | number;
   dailyLimit: string | number;
 }
 
-/** Create an agent: EOA + ENS subname + policy. The API key is returned once. */
+/** Create an agent: EOA + policy, optionally bound to an MCP host (device + path). */
 export const POST = handle(async (req: Request) => {
   const ownerHash = consoleOwner(req);
   const b = await body<CreateBody>(req);
@@ -20,8 +23,8 @@ export const POST = handle(async (req: Request) => {
     throw new HttpError(400, 'maxPerTx and dailyLimit are USDC amounts.');
   }
   try {
-    const created = await AgentService.create({ ownerHash, name: String(b.name ?? '').toLowerCase(), maxPerTx, dailyLimit });
-    return json(created, { status: 201 });
+    const row = await AgentService.create({ ownerHash, name: String(b.name ?? '').toLowerCase(), device: b.device?.trim() || null, path: b.path?.trim() || null, maxPerTx, dailyLimit });
+    return json(await AgentService.view(row), { status: 201 });
   } catch (e) {
     throw new HttpError(400, (e as Error).message);
   }

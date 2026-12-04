@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { env } from './env';
 
-export type TxType = 'fund' | 'x402' | 'private_pay' | 'transfer';
+export type TxType = 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw';
 
 export interface AgentRow {
   id: string;
@@ -13,10 +13,12 @@ export interface AgentRow {
   name: string;
   /** `<name>.<parent>` when ENS is on, else null. */
   ens_subname: string | null;
+  /** The MCP host's device name and agent path this agent serves (null for an unbound agent). */
+  device: string | null;
+  path: string | null;
   address: string;
   encrypted_private_key: string;
-  api_key_hash: string;
-  /** USDC base units (6 decimals). */
+  /** Token base units, at the token's on-chain decimals. */
   max_per_tx: number;
   daily_limit: number;
   spent_today: number;
@@ -24,6 +26,15 @@ export interface AgentRow {
   /** The agent's own shielded notes and reserve key exchange, as MistClient JSON. */
   mist_wallet: string;
   created_at: string;
+}
+
+export interface ApiKeyRow {
+  id: string;
+  owner_hash: string;
+  label: string;
+  key_hash: string;
+  created_at: string;
+  last_used_at: string | null;
 }
 
 export interface TxLogRow {
@@ -42,17 +53,28 @@ CREATE TABLE IF NOT EXISTS agents (
   owner_hash TEXT NOT NULL,
   name TEXT NOT NULL,
   ens_subname TEXT UNIQUE,
+  device TEXT,
+  path TEXT,
   address TEXT NOT NULL,
   encrypted_private_key TEXT NOT NULL,
-  api_key_hash TEXT NOT NULL UNIQUE,
   max_per_tx INTEGER NOT NULL,
   daily_limit INTEGER NOT NULL,
   spent_today INTEGER NOT NULL DEFAULT 0,
   last_reset_at TEXT NOT NULL,
   mist_wallet TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
-  UNIQUE (owner_hash, name)
+  UNIQUE (owner_hash, name),
+  UNIQUE (owner_hash, device, path)
 );
+CREATE TABLE IF NOT EXISTS api_keys (
+  id TEXT PRIMARY KEY,
+  owner_hash TEXT NOT NULL,
+  label TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS api_keys_owner ON api_keys(owner_hash);
 CREATE TABLE IF NOT EXISTS tx_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   agent_id TEXT NOT NULL REFERENCES agents(id),
@@ -123,6 +145,37 @@ const MIGRATIONS: Record<number, (d: DatabaseSync) => void> = {
         max_per_tx, daily_limit, spent_today, last_reset_at, mist_wallet, created_at)
       SELECT id, owner_hash, substr(ens_subname, 1, instr(ens_subname, '.') - 1), ens_subname, address,
         encrypted_private_key, api_key_hash, max_per_tx, daily_limit, spent_today, last_reset_at, mist_wallet, created_at
+      FROM agents;
+      DROP TABLE agents;
+      ALTER TABLE agents_new RENAME TO agents;
+    `);
+  },
+  // API keys belong to an owner, not an agent: an agent is picked by the
+  // MCP host's device name and agent path.
+  3: (d) => {
+    d.exec(`
+      CREATE TABLE agents_new (
+        id TEXT PRIMARY KEY,
+        owner_hash TEXT NOT NULL,
+        name TEXT NOT NULL,
+        ens_subname TEXT UNIQUE,
+        device TEXT,
+        path TEXT,
+        address TEXT NOT NULL,
+        encrypted_private_key TEXT NOT NULL,
+        max_per_tx INTEGER NOT NULL,
+        daily_limit INTEGER NOT NULL,
+        spent_today INTEGER NOT NULL DEFAULT 0,
+        last_reset_at TEXT NOT NULL,
+        mist_wallet TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        UNIQUE (owner_hash, name),
+        UNIQUE (owner_hash, device, path)
+      );
+      INSERT INTO agents_new (id, owner_hash, name, ens_subname, address, encrypted_private_key,
+        max_per_tx, daily_limit, spent_today, last_reset_at, mist_wallet, created_at)
+      SELECT id, owner_hash, name, ens_subname, address, encrypted_private_key,
+        max_per_tx, daily_limit, spent_today, last_reset_at, mist_wallet, created_at
       FROM agents;
       DROP TABLE agents;
       ALTER TABLE agents_new RENAME TO agents;

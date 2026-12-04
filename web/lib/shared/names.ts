@@ -21,4 +21,18 @@ export function normalizeName(name: string): string | null {
   }
 }
 
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+/** `<project>-<device>` from the agent path's last folder and the device name, as a valid name. */
+export function hostName(device: string, path: string): string {
+  const project = slug(path.split(/[\\/]/).filter(Boolean).pop() ?? '') || 'agent';
+  const host = slug(device.split('.')[0]) || 'host';
+  const name = `${project.slice(0, 20)}-${host.slice(0, 11)}`.replace(/-+$/, '');
+  return name.length >= 3 ? name : `${name}-agent`;
+}
+
 export { namehash };

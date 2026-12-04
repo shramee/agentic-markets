@@ -2,6 +2,7 @@ import 'server-only';
 import type { AgentRow } from './db';
 import { sha256 } from './secrets';
 import { AgentService } from './services/agent';
+import { KeyService } from './services/keys';
 import { PolicyError } from './services/payments';
 
 export class HttpError extends Error {
@@ -46,12 +47,31 @@ export async function body<T>(req: Request): Promise<T> {
   }
 }
 
-/** The agent behind `Authorization: Bearer <apiKey>`. */
-export function agentAuth(req: Request): AgentRow {
+export const DEVICE_HEADER = 'x-agent-device';
+export const PATH_HEADER = 'x-agent-path';
+
+/**
+ * The agent an MCP host runs as. `Authorization: Bearer <apiKey>` names the
+ * owner; `x-agent-device` and `x-agent-path` (URI-encoded) pick the owner's
+ * agent for that host, which is created on first contact.
+ */
+export async function agentAuth(req: Request): Promise<AgentRow> {
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') ?? '');
-  const agent = m && AgentService.byApiKey(m[1]);
-  if (!agent) throw new HttpError(401, 'Missing or invalid agent API key.');
-  return agent;
+  const owner = m && KeyService.owner(m[1]);
+  if (!owner) throw new HttpError(401, 'Missing or invalid API key.');
+  const read = (h: string) => {
+    try {
+      return decodeURIComponent(req.headers.get(h) ?? '').trim();
+    } catch {
+      return '';
+    }
+  };
+  const device = read(DEVICE_HEADER);
+  const path = read(PATH_HEADER);
+  if (!device || !path || device.length > 120 || path.length > 500) {
+    throw new HttpError(400, `Send the MCP host's ${DEVICE_HEADER} and ${PATH_HEADER} headers.`);
+  }
+  return AgentService.forHost(owner, device, path);
 }
 
 /**

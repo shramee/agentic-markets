@@ -4,20 +4,23 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { bytesToHex, parseEther, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { validLabel } from '@/lib/shared/names';
+import { hostName, validLabel } from '@/lib/shared/names';
 import { encodeReceive, open, MIST_RECEIVE_KEY, REVIEWS_KEY, type Envelope } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
 import { balances, formatToken, mistChain, sendFrom } from '../chain';
 import { db, now, type AgentRow, type TxLogRow, type TxType } from '../db';
 import { env } from '../env';
 import { ME, agentClient, agentKey, agentReceive } from '../mist';
-import { encrypt, newApiKey, sha256 } from '../secrets';
+import { encrypt } from '../secrets';
 import { EnsService } from './ens';
 import { remaining, spentToday, validLimits } from './policy';
 
 export interface CreateAgentInput {
   ownerHash: string;
   name: string;
+  /** Bind the agent to an MCP host's device name and agent path. */
+  device?: string | null;
+  path?: string | null;
   maxPerTx: number;
   dailyLimit: number;
 }
@@ -26,6 +29,8 @@ export interface AgentView {
   id: string;
   name: string;
   ensSubname: string | null;
+  device: string | null;
+  path: string | null;
   address: Hex;
   maxPerTx: number;
   dailyLimit: number;
@@ -40,12 +45,28 @@ export interface AgentView {
 
 const get = (id: string) => db().prepare('SELECT * FROM agents WHERE id = ?').get(id) as AgentRow | undefined;
 
+const creating = new Map<string, Promise<AgentRow>>();
+
+/** `name`, or `name-2`, `name-3`… whichever this owner has not used. */
+function freeName(ownerHash: string, name: string): string {
+  const taken = (n: string) => !!db().prepare('SELECT 1 FROM agents WHERE owner_hash = ? AND name = ?').get(ownerHash, n);
+  if (!taken(name)) return name;
+  for (let i = 2; ; i++) {
+    const n = `${name.slice(0, 32 - String(i).length - 1)}-${i}`;
+    if (!taken(n)) return n;
+  }
+}
+
+async function defaultCaps() {
+  const { parseToken } = await import('../chain');
+  return {
+    maxPerTx: Number(await parseToken(process.env.AGENT_DEFAULT_MAX_PER_TX || '1')),
+    dailyLimit: Number(await parseToken(process.env.AGENT_DEFAULT_DAILY_LIMIT || '10')),
+  };
+}
+
 export const AgentService = {
   get,
-
-  byApiKey(apiKey: string): AgentRow | undefined {
-    return db().prepare('SELECT * FROM agents WHERE api_key_hash = ?').get(sha256(apiKey)) as AgentRow | undefined;
-  },
 
   byEnsName(name: string): AgentRow | undefined {
     return db().prepare('SELECT * FROM agents WHERE ens_subname = ?').get(name.toLowerCase()) as AgentRow | undefined;
@@ -55,7 +76,7 @@ export const AgentService = {
     return db().prepare('SELECT * FROM agents WHERE owner_hash = ? ORDER BY created_at DESC').all(ownerHash) as unknown as AgentRow[];
   },
 
-  /** Fresh EOA + policy + gas, and `<name>.<parent>` when ENS is on. Returns the API key once. */
+  /** Fresh EOA + policy + gas, and `<name>.<parent>` when ENS is on. */
   async create(input: CreateAgentInput) {
     const limitsError = validLimits(input.maxPerTx, input.dailyLimit);
     if (limitsError) throw new Error(limitsError);
@@ -74,18 +95,39 @@ export const AgentService = {
         [REVIEWS_KEY]: '[]',
       });
     }
-    const apiKey = newApiKey();
     const id = randomUUID();
     const at = now();
     db()
       .prepare(
-        `INSERT INTO agents (id, owner_hash, name, ens_subname, address, encrypted_private_key, api_key_hash,
+        `INSERT INTO agents (id, owner_hash, name, ens_subname, device, path, address, encrypted_private_key,
           max_per_tx, daily_limit, spent_today, last_reset_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(id, input.ownerHash, input.name, ensSubname, account.address, encrypt(pk), sha256(apiKey), input.maxPerTx, input.dailyLimit, at, at);
+      .run(id, input.ownerHash, input.name, ensSubname, input.device ?? null, input.path ?? null, account.address, encrypt(pk), input.maxPerTx, input.dailyLimit, at, at);
     await AgentService.dripGas(account.address);
-    return { agentId: id, name: input.name, ensSubname, address: account.address, apiKey };
+    return get(id)!;
+  },
+
+  /**
+   * The agent an MCP host runs as: the owner's agent bound to this device
+   * name and agent path, created (with default caps) on first contact.
+   */
+  async forHost(ownerHash: string, device: string, path: string): Promise<AgentRow> {
+    const find = () =>
+      db().prepare('SELECT * FROM agents WHERE owner_hash = ? AND device = ? AND path = ?').get(ownerHash, device, path) as AgentRow | undefined;
+    const found = find();
+    if (found) return found;
+    const key = `${ownerHash}|${device}|${path}`;
+    // One creation per host, however many first calls race in.
+    let pending = creating.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const { maxPerTx, dailyLimit } = await defaultCaps();
+        return AgentService.create({ ownerHash, name: freeName(ownerHash, hostName(device, path)), device, path, maxPerTx, dailyLimit });
+      })().finally(() => creating.delete(key));
+      creating.set(key, pending);
+    }
+    return pending;
   },
 
   /** Native gas from the relayer, so the agent can sign its own transfers. */
@@ -93,10 +135,9 @@ export const AgentService = {
     await sendFrom(mistChain().relayer, { to: address, value: parseEther(env().gasDrip) });
   },
 
-  rotateApiKey(id: string): string {
-    const apiKey = newApiKey();
-    db().prepare('UPDATE agents SET api_key_hash = ? WHERE id = ?').run(sha256(apiKey), id);
-    return apiKey;
+  /** Throws when another agent of the owner holds this binding. */
+  bind(id: string, device: string | null, path: string | null) {
+    db().prepare('UPDATE agents SET device = ?, path = ? WHERE id = ?').run(device, path, id);
   },
 
   updatePolicy(id: string, maxPerTx: number, dailyLimit: number) {
@@ -170,6 +211,8 @@ export const AgentService = {
       id: synced.id,
       name: synced.name,
       ensSubname: synced.ens_subname,
+      device: synced.device,
+      path: synced.path,
       address: synced.address as Hex,
       maxPerTx: synced.max_per_tx,
       dailyLimit: synced.daily_limit,

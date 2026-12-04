@@ -11,7 +11,7 @@ interface SendBody {
 
 /** Policy check, then a USDC transfer signed by the agent's key. */
 export const POST = handle(async (req: Request) => {
-  const agent = agentAuth(req);
+  const agent = await agentAuth(req);
   const b = await body<SendBody>(req);
   const type = b.type ?? 'transfer';
   if (type !== 'transfer' && type !== 'x402') throw new HttpError(400, 'type is transfer or x402.');

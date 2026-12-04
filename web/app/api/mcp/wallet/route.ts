@@ -3,9 +3,11 @@ import { AgentService } from '@/lib/server/services/agent';
 import { formatToken, tokenInfo } from '@/lib/server/chain';
 
 export const GET = handle(async (req: Request) => {
-  const v = await AgentService.view(agentAuth(req));
+  const v = await AgentService.view(await agentAuth(req));
   return json({
     name: v.name,
+    device: v.device,
+    path: v.path,
     ensSubname: v.ensSubname,
     address: v.address,
     balanceUsdc: v.balanceUsdc,

@@ -10,7 +10,7 @@ export const POST = handle(async (req: Request, ctx: { params: Promise<{ id: str
   const id = decodeURIComponent((await ctx.params).id);
   const target = AgentService.get(id) ?? AgentService.byEnsName(id);
   if (!target?.ens_subname) throw new HttpError(404, 'No such agent with an ENS name.');
-  const by = req.headers.get('authorization') ? (agentAuth(req).ens_subname ?? agentAuth(req).name) : (consoleOwner(req), 'anonymous console user');
+  const by = req.headers.get('authorization') ? await agentAuth(req).then((a) => a.ens_subname ?? a.name) : (consoleOwner(req), 'anonymous console user');
   const { score, note = '' } = await body<{ score: number; note?: string }>(req);
   if (!Number.isInteger(score) || score < 1 || score > 5) throw new HttpError(400, 'score is a whole number from 1 to 5.');
   if (by === target.ens_subname) throw new HttpError(400, 'An agent cannot review itself.');
