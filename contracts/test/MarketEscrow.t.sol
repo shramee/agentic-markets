@@ -645,6 +645,12 @@ contract MarketEscrowTest is Test {
     escrow.setFeeAddress(address(0));
   }
 
+  function test_setFeeAddressRevertsOnTheEscrowItself() public {
+    vm.expectRevert(MarketEscrow.FeeAddressIsEscrow.selector);
+    escrow.setFeeAddress(address(escrow));
+    assertEq(escrow.feeAddress(), platform);
+  }
+
   function test_newOwnerSetsFeeAddressAndOldOwnerCannot() public {
     address newOwner = makeAddr("newOwner");
     escrow.transferOwnership(newOwner);

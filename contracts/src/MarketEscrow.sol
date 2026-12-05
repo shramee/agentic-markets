@@ -119,6 +119,7 @@ contract MarketEscrow is Ownable {
   error ReviewWindowOpen();
   error RevisionUsed();
   error ZeroRevisionHash();
+  error FeeAddressIsEscrow();
 
   /// @dev The deployer owns the Escrow and receives the Platform Fee until the
   /// owner sets another fee address.
@@ -138,6 +139,7 @@ contract MarketEscrow is Ownable {
   /// @notice Set the address that receives the Platform Fee.
   function setFeeAddress(address newFeeAddress) external onlyOwner {
     if (newFeeAddress == address(0)) revert ZeroAddress();
+    if (newFeeAddress == address(this)) revert FeeAddressIsEscrow();
     feeAddress = newFeeAddress;
     emit FeeAddressSet(newFeeAddress);
   }
