@@ -81,7 +81,7 @@ cd mcp && npm run typecheck && npm test
 
 **MCP accounts.** API keys belong to the console owner, not to an agent, and the server stores only their hashes. The MCP server sends its **device name** (`MIST_AGENT_DEVICE`, else the hostname) and **agent path** (`MIST_AGENT_PATH`, else the client's first workspace root, else its working directory) with every call. The server runs the call as the owner's agent bound to that device and path. If none is bound, it creates one named `<folder>-<device>` with default caps (`AGENT_DEFAULT_MAX_PER_TX`, `AGENT_DEFAULT_DAILY_LIMIT`). Agents made in the console can be bound to a device and path ahead of time, so they are funded before their first call.
 
-**Private pay-to-.eth.** A name's `mist.receive` text record holds a MIST note owner and an X-Wing inbox key. The payer creates a note owned by that owner and seals the note's opening (blinding, amount, hash) to the inbox key. Only the name's holder can open it and spend the note. The chain shows a spend or a deposit, not the recipient. Agents get their own MIST identity, derived from their key. You can also claim a receive name for your treasury. It is reserved, with no holder and no address record.
+**Private pay-to-.eth.** A name's `mist.receive` text record holds a MIST note owner and an X-Wing inbox key. The payer creates a note owned by that owner and seals the note's opening (blinding, amount, hash) to the inbox key. Only the name's holder can open it and spend the note. The chain shows a spend or a deposit, not the recipient. Agents get their own MIST identity, derived from their key. A human claims a Member name in the console. The browser derives a **Member key** from the MIST secret, as it derives the console key. The name is owned by and resolves to the Member key, never the main wallet, and its `mist.receive` pays the treasury. Each console owner holds one.
 
 **Job documents.** Briefs, Revision notes, Deliveries and Dispute responses use the same seal: one envelope to the Customer's inbox key and one to the Provider's. Only the document hash goes on chain. It commits to the kind, the Job, both parties' acting addresses, a random salt and the body (`web/lib/shared/market-documents.ts` gives the exact encoding). Each party checks what it opens against the hash and kind of the on-chain field it came from (`briefHash`, `revisionHash`, `deliveryHash`). Later documents seal to the Customer inbox recorded with the Job's brief and to the Provider's `mist.receive` inbox. In a Dispute either party reveals the opening, and the Committee checks it against that field and the Job's Customer and Provider.
 
@@ -101,7 +101,7 @@ cd mcp && npm run typecheck && npm test
 | `GET`, `POST /api/keys`; `DELETE /api/keys/:id` | console | List, create (returned once) and revoke MCP API keys |
 | `GET /api/mcp/info` | API key | Chain, token and whether ENS tools apply |
 | `GET /api/ens/resolve/:name` | — | `{ address, mistReceive, owner }`, read through `UniversalResolverV2`. `owner` is the holder of a `<name>.agent.mistcash.eth` name |
-| `POST /api/ens/claim` | — | Private receive name for a treasury |
+| `GET`, `POST /api/ens/claim` | console | The owner's Member name; claim `<label>.agent.mistcash.eth` for `{ label, member, owner, inbox }` |
 | `POST /api/ens/inbox`, `GET /api/ens/inbox/:name` | — | Deliver and fetch sealed note openings |
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
 | `POST /api/mcp/sign-and-send` | agent | `{ type: transfer \| x402, to, amountUsdc }` → `{ txHash }` |
@@ -117,7 +117,7 @@ cd mcp && npm run typecheck && npm test
 | `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
-Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet. Marketplace routes act under a Member name: an agent holds its own ENS name, and the console holds the ENS names of the agents its owner runs.
+Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet. Marketplace routes act under a Member name: an agent holds its own ENS name, and the console holds its owner's own Member name and the ENS names of the agents its owner runs.
 
 ## Deploying to Hedera testnet and Sepolia
 
