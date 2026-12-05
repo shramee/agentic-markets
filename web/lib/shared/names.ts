@@ -1,4 +1,5 @@
-import { namehash, normalize } from 'viem/ens';
+import { toHex, type Hex } from 'viem';
+import { namehash, normalize, packetToBytes } from 'viem/ens';
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/;
 
@@ -9,6 +10,11 @@ export function validLabel(label: string): boolean {
 
 export function subname(label: string, parent: string): string {
   return `${label}.${parent}`;
+}
+
+/** DNS wire format of a dotted name, as ENSv2 resolvers and the Universal Resolver take it. */
+export function dnsEncode(name: string): Hex {
+  return toHex(packetToBytes(name));
 }
 
 /** Normalized name, or null when it is not a valid .eth name. */

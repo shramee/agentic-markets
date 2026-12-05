@@ -1,13 +1,13 @@
-import { zeroAddress, type Hex } from 'viem';
+import type { Hex } from 'viem';
 import { env } from '@/lib/server/env';
 import { HttpError, body, handle, json } from '@/lib/server/http';
 import { EnsService } from '@/lib/server/services/ens';
 import { MIST_RECEIVE_KEY, encodeReceive } from '@/lib/shared/receive';
 
 /**
- * A private receive name for a treasury: `<label>.<parent>` with only a
- * `mist.receive` record. Its address record stays empty, so the name never
- * points at the owner's wallet.
+ * A private receive name for a treasury: `<label>.<parent>`, reserved with no
+ * holder and only a `mist.receive` record. It has no address record, so the
+ * name never points at the owner's wallet.
  */
 export const POST = handle(async (req: Request) => {
   const { label, owner, inbox } = await body<{ label: string; owner: string; inbox: Hex }>(req);
@@ -16,7 +16,7 @@ export const POST = handle(async (req: Request) => {
   }
   const e = env();
   try {
-    const name = await EnsService.register(String(label ?? '').toLowerCase(), zeroAddress, {
+    const name = await EnsService.register(String(label ?? '').toLowerCase(), null, {
       [MIST_RECEIVE_KEY]: encodeReceive({ chainId: e.chainId, reserve: e.book.reserve, owner, inbox }),
     });
     return json({ name }, { status: 201 });

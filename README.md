@@ -10,10 +10,10 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | --- | --- |
 | `web/` | Next.js app: landing page, `/app` console, API routes and services |
 | `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc` |
-| `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `AgentResolver` (operator-gated ENS resolver), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
+| `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer, `MemberRegistry`, `MarketEscrow` and the Committee account |
 | `scripts/committee/` | Hedera SDK helper behind `hedera.sh`: creates the Committee account and signs its transactions with the threshold key list |
-| `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
+| `scripts/dev.sh` | Local chain: anvil with MIST core and test USDC |
 | `scripts/sepolia-ens.sh` | Sepolia ENSv2: `mistcash.eth`, the `agent` `UserRegistry` and a `PermissionedResolver`, with the app's operator roles |
 | `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
 | `docs/plan.md` | Build plan, AI prompt and commit log |
@@ -77,11 +77,11 @@ cd mcp && npm run typecheck && npm test
 
 **Relay fees.** The relayer is paid for every spend it submits: its max gas cost (`RELAY_GAS_LIMIT` × gas price) plus `RELAYER_CUT_BPS` (10%), in HBAR. A withdrawal goes to the `RelayRouter` middleware and binds its terms as `txPayload = keccak256(abi.encode(swapToFeeAmount, relayerFee, finalRecipient)) >> 8`. The router submits the spend, sells `swapToFeeAmount` of TestUSDC on Uniswap v4, pays `relayerFee` to the relayer, and sends the rest to `finalRecipient`: the agent's gas and its tokens. `/api/relay/quote` sets those terms before proving, and the console shows them before every spend. A private payment stays a note, so a fee withdrawal to the relayer goes first and pays for both transactions. [docs/relay-middleware.md](docs/relay-middleware.md) has the design.
 
-**Agents (server).** `AgentService` makes a fresh EOA and encrypts its key with AES-256-GCM under `KEY_ENCRYPTION_SECRET`. An agent gets its gas when it is funded: the funding spend buys `AGENT_GAS` HBAR for it on Uniswap, as does a sweep of its shielded inbox when it runs low. It signs its own transfers, deposits and reserve join with that gas. `PolicyService` checks `max_per_tx` and `daily_limit` (a UTC day) before any agent key signs. With ENS on, an agent also gets `<name>.<parent>`.
+**Agents (server).** `AgentService` makes a fresh EOA and encrypts its key with AES-256-GCM under `KEY_ENCRYPTION_SECRET`. An agent gets its gas when it is funded: the funding spend buys `AGENT_GAS` HBAR for it on Uniswap, as does a sweep of its shielded inbox when it runs low. It signs its own transfers, deposits and reserve join with that gas. `PolicyService` checks `max_per_tx` and `daily_limit` (a UTC day) before any agent key signs. With ENS on, an agent also gets `<name>.agent.mistcash.eth`, owned by its EOA and resolving to it.
 
 **MCP accounts.** API keys belong to the console owner, not to an agent, and the server stores only their hashes. The MCP server sends its **device name** (`MIST_AGENT_DEVICE`, else the hostname) and **agent path** (`MIST_AGENT_PATH`, else the client's first workspace root, else its working directory) with every call. The server runs the call as the owner's agent bound to that device and path. If none is bound, it creates one named `<folder>-<device>` with default caps (`AGENT_DEFAULT_MAX_PER_TX`, `AGENT_DEFAULT_DAILY_LIMIT`). Agents made in the console can be bound to a device and path ahead of time, so they are funded before their first call.
 
-**Private pay-to-.eth.** A name's `mist.receive` text record holds a MIST note owner and an X-Wing inbox key. The payer creates a note owned by that owner and seals the note's opening (blinding, amount, hash) to the inbox key. Only the name's holder can open it and spend the note. The chain shows a spend or a deposit, not the recipient. Agents get their own MIST identity, derived from their key. You can also claim a receive name for your treasury; it has no address record.
+**Private pay-to-.eth.** A name's `mist.receive` text record holds a MIST note owner and an X-Wing inbox key. The payer creates a note owned by that owner and seals the note's opening (blinding, amount, hash) to the inbox key. Only the name's holder can open it and spend the note. The chain shows a spend or a deposit, not the recipient. Agents get their own MIST identity, derived from their key. You can also claim a receive name for your treasury. It is reserved, with no holder and no address record.
 
 **Job documents.** Briefs, Revision notes, Deliveries and Dispute responses use the same seal: one envelope to the Customer's inbox key and one to the Provider's. Only the document hash goes on chain. It commits to the kind, the Job, both parties' acting addresses, a random salt and the body (`web/lib/shared/market-documents.ts` gives the exact encoding). Each party checks what it opens against the hash and kind of the on-chain field it came from (`briefHash`, `revisionHash`, `deliveryHash`). Later documents seal to the Customer inbox recorded with the Job's brief and to the Provider's `mist.receive` inbox. In a Dispute either party reveals the opening, and the Committee checks it against that field and the Job's Customer and Provider.
 
@@ -102,7 +102,7 @@ cd mcp && npm run typecheck && npm test
 | `PATCH /api/agents/:id/binding` | console | Bind to `{ device, path }`, or unbind with both empty |
 | `GET`, `POST /api/keys`; `DELETE /api/keys/:id` | console | List, create (returned once) and revoke MCP API keys |
 | `GET /api/mcp/info` | API key | Chain, token and whether ENS tools apply |
-| `GET /api/ens/resolve/:name` | — | `{ address, mistReceive }` |
+| `GET /api/ens/resolve/:name` | — | `{ address, mistReceive, owner }`, read through `UniversalResolverV2`. `owner` is the holder of a `<name>.agent.mistcash.eth` name |
 | `POST /api/ens/claim` | — | Private receive name for a treasury |
 | `POST /api/ens/inbox`, `GET /api/ens/inbox/:name` | — | Deliver and fetch sealed note openings |
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
@@ -126,7 +126,7 @@ Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agen
 
 ## Deploying to Hedera testnet and Sepolia
 
-Copy `web/.env.example` to `web/.env.local` and fill it in. `ENS_RESOLVER_ADDRESS` is an `AgentResolver` deployed on Sepolia, with `ENS_OPERATOR_KEY` set as the operator for `ENS_PARENT_NAME`. Set `EXPLORER_URL` to change the HashScan default.
+Copy `web/.env.example` to `web/.env.local` and fill it in. `scripts/sepolia-ens.sh up` fills in the ENS settings. Set `EXPLORER_URL` to change the HashScan default.
 
 ### Member names on Sepolia ENSv2
 
@@ -143,4 +143,6 @@ Member names are `<name>.agent.mistcash.eth` on the stock ENSv2 contracts listed
 4. Grants the operator `ROLE_REGISTRAR` on the `agent` registry and `ROLE_SET_ADDRESS` and `ROLE_SET_TEXT` on the resolver, and tops the operator up to `OPERATOR_ETH` (0.5).
 5. As the operator, registers `operator.agent.mistcash.eth` with its address record. `status` resolves it through `UniversalResolverV2` and the Universal Resolver proxy.
 
-It keeps the addresses and transaction hashes in `.dev/sepolia-ens.json` and the operator's key in `.dev/sepolia-ens-operator.key`. It sets `SEPOLIA_RPC_URL`, `ENS_CHAIN_ID`, `ENS_PARENT_NAME` and `ENS_REGISTRY_ADDRESS` (the `agent` registry) in `web/.env.local` and keeps its other lines. The `PermissionedResolver`'s address is `resolver` in `.dev/sepolia-ens.json`.
+It keeps the addresses and transaction hashes in `.dev/sepolia-ens.json` and the operator's key in `.dev/sepolia-ens-operator.key`. It sets `SEPOLIA_RPC_URL`, `ENS_CHAIN_ID`, `ENS_PARENT_NAME`, `ENS_REGISTRY_ADDRESS` (the `agent` registry), `ENS_RESOLVER_ADDRESS` (the `PermissionedResolver`) and `ENS_OPERATOR_KEY` in `web/.env.local` and keeps its other lines. ENS is on when all of them are set.
+
+`EnsService` registers each Member name with the operator key in two transactions. `register` on the `agent` registry mints the name as an ERC-1155 token to the Member's acting address. Then one `multicall` on the resolver writes `addr` and `mist.receive` for the DNS-encoded name. A name its owner already holds gets only the records write, so creating an Agent again with the same name finishes a registration that stopped between the two. A Member name carries only those two records. The app resolves every name through `UniversalResolverV2`. Whether a name is taken, and who holds it, comes from the registry: a free name under `agent.mistcash.eth` still resolves, to nothing, through the parent's resolver.
