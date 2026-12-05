@@ -72,7 +72,9 @@ async function join(client: MistClient) {
     managerSide: async ({ cipherText, reserve, mistAddr }) => {
       const ukx = deriveUkx(decapsulate(cipherText, manager.secretKey), reserve, mistAddr);
       const leaf = BigInt(await prover.hash2(mistAddr, ukx));
-      const deadline = (await pub.getBlock()).timestamp + 3600n;
+      const now = BigInt(Math.floor(Date.now() / 1000));
+      const chainTime = (await pub.getBlock()).timestamp;
+      const deadline = (chainTime > now ? chainTime : now) + 3600n;
       const digest = await pub.readContract({ address: book.registrar, abi, functionName: 'registerUserDigest', args: [reserve, leaf, admin.address, deadline] });
       return { ukx, signer: admin.address, deadline, signature: await admin.sign({ hash: digest }) };
     },
