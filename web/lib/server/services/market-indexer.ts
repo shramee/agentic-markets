@@ -6,7 +6,7 @@
 // JSON-RPC relay's range limit.
 import 'server-only';
 import { decodeEventLog, type Hex } from 'viem';
-import { MARKET_ABI } from '../../shared/market-abi';
+import { escrowAbi, registryAbi } from '../../shared/market-escrow';
 import {
   reputationView,
   reviewAuthor,
@@ -58,7 +58,7 @@ export interface MarketChain {
 /** The decoded event a log carries, or null for a log the marketplace does not index (such as `OwnershipTransferred`). */
 export function decodeMarketLog(log: { data: Hex; topics: readonly Hex[] }): { name: string; args: Record<string, unknown> } | null {
   try {
-    const e = decodeEventLog({ abi: MARKET_ABI, data: log.data, topics: log.topics as [Hex, ...Hex[]] });
+    const e = decodeEventLog({ abi: escrowAbi, data: log.data, topics: log.topics as [Hex, ...Hex[]] });
     return { name: e.eventName, args: (e.args ?? {}) as Record<string, unknown> };
   } catch {
     return null;
@@ -85,7 +85,7 @@ export function onChain(): MarketChain {
     },
     async windows() {
       const read = async (functionName: 'acceptWindow' | 'inspectionWindow' | 'responseWindow' | 'REVIEW_WINDOW') =>
-        Number(await (await client()).readContract({ address: escrow, abi: MARKET_ABI, functionName }));
+        Number(await (await client()).readContract({ address: escrow, abi: escrowAbi, functionName }));
       const [accept, inspection, response, review] = await Promise.all([
         read('acceptWindow'),
         read('inspectionWindow'),
@@ -97,7 +97,7 @@ export function onChain(): MarketChain {
     async reputationOf(providerNamehash, block) {
       const c = await (await client()).readContract({
         address: escrow,
-        abi: MARKET_ABI,
+        abi: escrowAbi,
         functionName: 'reputationOf',
         args: [providerNamehash],
         blockNumber: block,
@@ -105,7 +105,7 @@ export function onChain(): MarketChain {
       return { jobsCompleted: Number(c.jobsCompleted), reviewCount: Number(c.reviewCount), scoreSum: Number(c.scoreSum), disputesLost: Number(c.disputesLost) };
     },
     async accountOf(providerNamehash) {
-      const a = await (await client()).readContract({ address: registry, abi: MARKET_ABI, functionName: 'addressOf', args: [providerNamehash] });
+      const a = await (await client()).readContract({ address: registry, abi: registryAbi, functionName: 'addressOf', args: [providerNamehash] });
       return /^0x0+$/.test(a) ? null : (a.toLowerCase() as Hex);
     },
   };

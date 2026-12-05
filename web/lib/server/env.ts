@@ -86,6 +86,8 @@ function read() {
       slippageBps: Number(opt('SWAP_SLIPPAGE_BPS', '100')),
       /** Native gas bought for an agent when it is funded, in display units. */
       agentGas: opt('AGENT_GAS', '2'),
+      /** Native gas bought for a one-time Customer key when it is funded, in display units. */
+      customerGas: opt('CUSTOMER_GAS', '2'),
     },
     /** Decimals of native value inside the EVM: Hedera's tinybars are 8, while its RPC speaks 18. */
     nativeEvmDecimals: Number(opt('NATIVE_EVM_DECIMALS', chainId === 295 || chainId === 296 ? '8' : '18')),
@@ -120,6 +122,8 @@ export async function publicConfig(): Promise<PublicConfig> {
     ensParent: e.ens?.parent ?? null,
     devWallet: e.devWallet,
     agentGas: e.relay.agentGas,
+    market: e.market,
+    customerGas: e.relay.customerGas,
     mcp: { serverPath: e.mcpServerPath, apiUrl: e.publicUrl },
   };
 }

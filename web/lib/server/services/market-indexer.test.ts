@@ -9,7 +9,7 @@ vi.mock('../env', () => ({
   marketEnv: () => ({ startBlock: 100n, logPageBlocks: 10n, memberParent: 'agent.mistcash.eth' }),
 }));
 
-import { MARKET_ABI } from '../../shared/market-abi';
+import { escrowAbi } from '../../shared/market-escrow';
 import { namehash } from '../../shared/names';
 import { db } from '../db';
 import { MarketIndexer, decodeMarketLog, type MarketChain, type MarketEvent, type ReputationCounters } from './market-indexer';
@@ -358,7 +358,7 @@ describe('MarketIndexer', () => {
 
 describe('decodeMarketLog', () => {
   it('decodes an Escrow log and skips ones the marketplace does not index', () => {
-    const topics = encodeEventTopics({ abi: MARKET_ABI, eventName: 'JobReviewed', args: { jobId: 7n, providerName: alice } });
+    const topics = encodeEventTopics({ abi: escrowAbi, eventName: 'JobReviewed', args: { jobId: 7n, providerName: alice } });
     const data = encodeAbiParameters([{ type: 'uint8' }, { type: 'string' }], [5, 'Great work.']);
     expect(decodeMarketLog({ topics: topics as Hex[], data })).toEqual({ name: 'JobReviewed', args: { jobId: 7n, providerName: alice, score: 5, note: 'Great work.' } });
     expect(decodeMarketLog({ topics: [zeroHash], data: '0x' })).toBeNull();
