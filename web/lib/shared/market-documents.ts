@@ -1,4 +1,5 @@
-// Job documents: briefs, Revision notes, Deliveries and Dispute responses.
+// Job documents: briefs, Revision notes, Deliveries, Dispute responses and
+// Dispute statements.
 // Each is sealed to both parties' X-Wing inbox keys with the private
 // pay-to-.eth envelope, stored in the app, and committed to on chain by its
 // document hash. A party who opens a document checks it against that hash;
@@ -9,7 +10,7 @@
 //
 //   keccak256(abi.encode(
 //     keccak256("mist.market.document.v1"),
-//     uint8   kind,      // 0 brief, 1 revision, 2 delivery, 3 response
+//     uint8   kind,      // 0 brief, 1 revision, 2 delivery, 3 response, 4 dispute
 //     uint256 jobId,     // 0 for a brief, which is sealed before its Job exists
 //     address customer,  // the Job's Customer key
 //     address provider,  // the Provider's acting address on the Job
@@ -19,12 +20,12 @@
 import { encodeAbiParameters, getAddress, isAddress, keccak256, stringToHex, toHex, type Address, type Hex } from 'viem';
 import { open, seal, type Envelope } from './receive';
 
-export const DOCUMENT_KINDS = ['brief', 'revision', 'delivery', 'response'] as const;
+export const DOCUMENT_KINDS = ['brief', 'revision', 'delivery', 'response', 'dispute'] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 export type Party = 'customer' | 'provider';
 
-/** Who writes each kind: the Customer briefs and asks for a Revision, the Provider delivers and responds. */
-export const AUTHOR: Record<DocumentKind, Party> = { brief: 'customer', revision: 'customer', delivery: 'provider', response: 'provider' };
+/** Who writes each kind: the Customer briefs, asks for a Revision and states a Dispute; the Provider delivers and responds. */
+export const AUTHOR: Record<DocumentKind, Party> = { brief: 'customer', revision: 'customer', delivery: 'provider', response: 'provider', dispute: 'customer' };
 
 /** A document body is at most 64 KiB of UTF-8. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -128,7 +129,7 @@ export async function sealDocument(d: {
 /**
  * Opens an envelope with a party's inbox secret key. `kind` and `expectedHash`
  * come from the on-chain field the hash was read from (`briefHash`,
- * `revisionHash`, `deliveryHash` or the response hash). Returns the opening
+ * `revisionHash`, `deliveryHash`, `disputeHash` or the response hash). Returns the opening
  * only when it decrypts, is well formed, is of that kind and hashes to
  * `expectedHash`; null otherwise.
  */
