@@ -100,12 +100,12 @@ contract MarketEscrow is Ownable {
   uint64 public immutable inspectionWindow;
   /// @notice Seconds the Provider has to respond to a Dispute.
   uint64 public immutable responseWindow;
+  /// @notice The Committee's account, the only sender that can rule on a
+  /// Dispute.
+  address public immutable committee;
 
   /// @notice Receives the Platform Fee. Set by the owner.
   address public feeAddress;
-  /// @notice The Committee's account, the only sender that can rule on a
-  /// Dispute. Set by the owner.
-  address public committee;
 
   /// @notice Number of Jobs funded. Job ids run from 1 to `jobCount`.
   uint256 public jobCount;
@@ -132,7 +132,6 @@ contract MarketEscrow is Ownable {
   event DisputeResponded(uint256 indexed jobId, bytes32 responseHash);
   event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason);
   event FeeAddressSet(address indexed feeAddress);
-  event CommitteeSet(address indexed committee);
 
   error ZeroAddress();
   error ZeroWindow();
@@ -172,15 +171,16 @@ contract MarketEscrow is Ownable {
     address committee_
   ) Ownable(msg.sender) {
     if (address(registry_) == address(0) || address(token_) == address(0)) revert ZeroAddress();
+    if (committee_ == address(0)) revert ZeroAddress();
     if (acceptWindow_ == 0 || inspectionWindow_ == 0 || responseWindow_ == 0) revert ZeroWindow();
     registry = registry_;
     token = token_;
     acceptWindow = acceptWindow_;
     inspectionWindow = inspectionWindow_;
     responseWindow = responseWindow_;
+    committee = committee_;
     feeAddress = msg.sender;
     emit FeeAddressSet(msg.sender);
-    _setCommittee(committee_);
   }
 
   /// @notice Set the address that receives the Platform Fee.
@@ -189,12 +189,6 @@ contract MarketEscrow is Ownable {
     if (newFeeAddress == address(this)) revert FeeAddressIsEscrow();
     feeAddress = newFeeAddress;
     emit FeeAddressSet(newFeeAddress);
-  }
-
-  /// @notice Set the Committee's account, which rules on every open and future
-  /// Dispute.
-  function setCommittee(address newCommittee) external onlyOwner {
-    _setCommittee(newCommittee);
   }
 
   /// @notice Fund a Job: pull `price` from the caller, the Customer key, and
@@ -436,11 +430,5 @@ contract MarketEscrow is Ownable {
   function _refund(uint256 jobId, Job storage job, uint256 amount) private {
     emit JobRefunded(jobId, job.customer, amount);
     token.safeTransfer(job.customer, amount);
-  }
-
-  function _setCommittee(address newCommittee) private {
-    if (newCommittee == address(0)) revert ZeroAddress();
-    committee = newCommittee;
-    emit CommitteeSet(newCommittee);
   }
 }

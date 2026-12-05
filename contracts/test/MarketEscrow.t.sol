@@ -29,7 +29,6 @@ contract MarketEscrowTest is Test {
   event DisputeResponded(uint256 indexed jobId, bytes32 responseHash);
   event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason);
   event FeeAddressSet(address indexed feeAddress);
-  event CommitteeSet(address indexed committee);
 
   uint64 constant ACCEPT_WINDOW = 24 hours;
   uint64 constant INSPECTION_WINDOW = 72 hours;
@@ -198,8 +197,6 @@ contract MarketEscrowTest is Test {
 
   function test_constructorSetsTheCommittee() public {
     address account = makeAddr("committeeAccount");
-    vm.expectEmit(true, false, false, false);
-    emit CommitteeSet(account);
     MarketEscrow fresh = new MarketEscrow(
       registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW, RESPONSE_WINDOW, account
     );
@@ -1306,41 +1303,6 @@ contract MarketEscrowTest is Test {
     assertEq(usdc.balanceOf(address(escrow)), 2 * PRICE);
     assertEq(uint8(_status(held)), uint8(MarketEscrow.Status.Accepted));
     assertEq(uint8(_status(inInspection)), uint8(MarketEscrow.Status.Delivered));
-  }
-
-  // -------------------------------------------------------------- committee
-
-  function test_ownerSetsCommittee() public {
-    uint256 jobId = _disputed();
-    vm.warp(escrow.respondBy(jobId) + 1);
-    address next = makeAddr("nextCommittee");
-    vm.expectEmit(true, false, false, false);
-    emit CommitteeSet(next);
-    escrow.setCommittee(next);
-    assertEq(escrow.committee(), next);
-
-    vm.prank(committee);
-    vm.expectRevert(MarketEscrow.NotCommittee.selector);
-    escrow.rule(jobId, 0, REASON);
-    vm.prank(next);
-    escrow.rule(jobId, 0, REASON);
-    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Ruled));
-  }
-
-  function test_setCommitteeRevertsForNonOwner() public {
-    address[4] memory others = [customer, provider, platform, committee];
-    for (uint256 i; i < others.length; i++) {
-      vm.prank(others[i]);
-      vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, others[i]));
-      escrow.setCommittee(others[i]);
-    }
-    assertEq(escrow.committee(), committee);
-  }
-
-  function test_setCommitteeRevertsOnZero() public {
-    vm.expectRevert(MarketEscrow.ZeroAddress.selector);
-    escrow.setCommittee(address(0));
-    assertEq(escrow.committee(), committee);
   }
 
   // ---------------------------------------------------------------- dispute
