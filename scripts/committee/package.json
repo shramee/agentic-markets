@@ -1,0 +1,9 @@
+{
+  "name": "committee",
+  "private": true,
+  "type": "module",
+  "description": "Creates the marketplace Committee account on Hedera and signs its transactions with the threshold key list",
+  "dependencies": {
+    "@hiero-ledger/sdk": "2.91.0"
+  }
+}
