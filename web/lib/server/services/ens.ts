@@ -6,7 +6,7 @@ import 'server-only';
 import { createPublicClient, createWalletClient, defineChain, http, parseAbi, zeroAddress, zeroHash, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { namehash, normalizeName, subname, validLabel } from '@/lib/shared/names';
-import { MIST_RECEIVE_KEY, REVIEWS_KEY, decodeReceive, decodeReviews, type MistReceive, type Review } from '@/lib/shared/receive';
+import { MIST_RECEIVE_KEY, decodeReceive, type MistReceive } from '@/lib/shared/receive';
 import { ensEnv } from '../env';
 
 const resolverAbi = parseAbi([
@@ -22,7 +22,6 @@ export interface Resolved {
   name: string;
   address: Hex | null;
   mistReceive: MistReceive | null;
-  reviews: Review[];
   /** True for subnames this app's operator manages. */
   managed: boolean;
 }
@@ -106,36 +105,25 @@ export const EnsService = {
         ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName, args: [node] });
       const text = (key: string) =>
         ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName: 'text', args: [node, key] });
-      const [parent, address, receive, reviews] = await Promise.all([read('parentOf'), read('addr'), text(MIST_RECEIVE_KEY), text(REVIEWS_KEY)]);
+      const [parent, address, receive] = await Promise.all([read('parentOf'), read('addr'), text(MIST_RECEIVE_KEY)]);
       if (parent === zeroHash) return null;
       return {
         name,
         address: address === zeroAddress ? null : (address as Hex),
         mistReceive: decodeReceive(receive),
-        reviews: decodeReviews(reviews),
         managed: true,
       };
     }
     // Names outside the parent: through the Universal Resolver, where the chain has one.
     try {
-      const [address, receive, reviews] = await Promise.all([
+      const [address, receive] = await Promise.all([
         ens().pub.getEnsAddress({ name }),
         ens().pub.getEnsText({ name, key: MIST_RECEIVE_KEY }),
-        ens().pub.getEnsText({ name, key: REVIEWS_KEY }),
       ]);
       if (!address && !receive) return null;
-      return { name, address: address ?? null, mistReceive: decodeReceive(receive), reviews: decodeReviews(reviews), managed: false };
+      return { name, address: address ?? null, mistReceive: decodeReceive(receive), managed: false };
     } catch {
       return null;
     }
-  },
-
-  /** Append a review to `text("agent.reviews")`, keeping the latest 50. */
-  async appendReview(name: string, review: Review): Promise<Review[]> {
-    const current = await EnsService.resolve(name);
-    if (!current?.managed) throw new Error(`${name} is not an agent name managed here.`);
-    const reviews = [...current.reviews, review].slice(-50);
-    await EnsService.setText(current.name, REVIEWS_KEY, JSON.stringify(reviews));
-    return reviews;
   },
 };

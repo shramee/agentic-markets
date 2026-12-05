@@ -5,7 +5,7 @@ import type { Hex } from 'viem';
 import { useMist } from '@/lib/client/MistProvider';
 import { toUnits } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
-import type { MistReceive, Review } from '@/lib/shared/receive';
+import type { MistReceive } from '@/lib/shared/receive';
 import { AddressLink, TxLink } from './Links';
 import { useToken } from './format';
 import { RelayFee, useRelayQuote } from './RelayFee';
@@ -14,7 +14,6 @@ interface Resolved {
   name: string;
   address: Hex | null;
   mistReceive: MistReceive | null;
-  reviews: Review[];
   managed: boolean;
 }
 
@@ -58,8 +57,6 @@ export function PayEns() {
     if (tx) setPaid(tx);
   };
 
-  const avg = target?.reviews.length ? target.reviews.reduce((s, r) => s + r.score, 0) / target.reviews.length : null;
-
   return (
     <section className="panel pay">
       <div className="panel-head">
@@ -92,22 +89,6 @@ export function PayEns() {
               <span className="faint">addr</span>
               {target.address ? <AddressLink address={target.address} /> : <span className="faint">not set (private receive name)</span>}
             </div>
-            <div className="row" style={{ fontSize: 13 }}>
-              <span className="faint">reviews</span>
-              {avg === null ? (
-                <span className="faint">none yet</span>
-              ) : (
-                <span>
-                  <span className="stars">{'■'.repeat(Math.round(avg))}{'□'.repeat(5 - Math.round(avg))}</span> {avg.toFixed(1)} · {target.reviews.length}
-                </span>
-              )}
-            </div>
-            {target.reviews.slice(-3).reverse().map((r, i) => (
-              <div key={i} className="review">
-                <span className="faint">{r.by}</span> · {r.score}/5 {r.note && <>· “{r.note}”</>}
-              </div>
-            ))}
-
             {target.mistReceive && !paid && (
               <>
                 <div className="row">
@@ -130,7 +111,6 @@ export function PayEns() {
                 Paid {t.format(units)} {t.symbol} to {target.name}. <TxLink hash={paid} />
               </div>
             )}
-            {paid && target.managed && target.address && <ReviewForm name={target.name} onDone={() => lookup(target.name)} />}
           </div>
         )}
 
@@ -138,40 +118,6 @@ export function PayEns() {
         <ReceiveName />
       </div>
     </section>
-  );
-}
-
-function ReviewForm({ name, onDone }: { name: string; onDone: () => void }) {
-  const { api, runTask, task } = useMist();
-  const [score, setScore] = useState(5);
-  const [note, setNote] = useState('');
-  const [done, setDone] = useState(false);
-  if (done) return <div className="faint" style={{ fontSize: 13 }}>Review saved to {name}&apos;s agent.reviews record.</div>;
-  return (
-    <div className="stack-sm">
-      <span className="stat-label">Leave a review (optional)</span>
-      <div className="row">
-        {[1, 2, 3, 4, 5].map((n) => (
-          <button key={n} className={`btn sm ${n <= score ? '' : 'ghost'}`} onClick={() => setScore(n)} aria-label={`${n} of 5`}>
-            {n}
-          </button>
-        ))}
-      </div>
-      <input className="input" placeholder="Short note" maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} />
-      <button
-        className="btn sm ghost"
-        disabled={!!task}
-        onClick={() =>
-          runTask(`Reviewing ${name}`, ['Writing agent.reviews'], async () => {
-            await api(`/api/agents/${encodeURIComponent(name)}/review`, { method: 'POST', body: JSON.stringify({ score, note }) });
-            setDone(true);
-            onDone();
-          })
-        }
-      >
-        Save review
-      </button>
-    </div>
   );
 }
 
