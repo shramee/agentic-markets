@@ -8,7 +8,8 @@ import { bytesToHex, createWalletClient, erc20Abi, http, type Hex, type PublicCl
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
 import { FUNDED_NONCE } from '@/lib/shared/customer-key';
-import { MAX_NOTE_BYTES, escrowAbi, escrowJob, type EscrowJob, type EscrowWindows } from '@/lib/shared/market-escrow';
+import { MAX_NOTE_BYTES, escrowAbi } from '@/lib/shared/market-escrow';
+import type { JobView } from '@/lib/shared/market-jobs';
 import { openDocument, sealDocument, storeMessage, storeRequest, type DocumentKind, type JobDocumentView, type Party } from '@/lib/shared/market-documents';
 import { inboxKeys } from '@/lib/shared/receive';
 
@@ -24,7 +25,7 @@ export interface SpentKey {
 /** A Job of this Customer with the key that acts on it and what the key holds. */
 export interface CustomerJob {
   id: bigint;
-  job: EscrowJob;
+  job: JobView;
   key: SpentKey;
   /** The key's TestUSDC (refunds land here) and native gas, in base units and wei. */
   usdc: bigint;
@@ -33,9 +34,8 @@ export interface CustomerJob {
 
 export interface CustomerJobs {
   jobs: CustomerJob[];
-  windows: EscrowWindows;
-  /** Latest block time, the clock the Escrow's windows run on. */
-  now: bigint;
+  /** Latest block time in unix seconds, the clock the Escrow's windows run on. */
+  now: number;
 }
 
 /**
@@ -52,50 +52,29 @@ export async function spentKeys(keyOf: (index: number) => Hex, pub: PublicClient
   }
 }
 
-export async function escrowWindows(market: Market, pub: PublicClient): Promise<EscrowWindows> {
-  const read = (functionName: 'acceptWindow' | 'inspectionWindow' | 'responseWindow' | 'REVIEW_WINDOW') => pub.readContract({ address: market.escrow, abi: escrowAbi, functionName });
-  const [accept, inspection, response, review] = await Promise.all([read('acceptWindow'), read('inspectionWindow'), read('responseWindow'), read('REVIEW_WINDOW')]);
-  return { accept, inspection, response, review };
-}
-
 /**
- * Every Job funded by one of the Customer's keys, newest first. The Escrow's
- * Jobs are read directly and matched to the keys; the Job index's
- * `GET /api/market/jobs?customer=<address>` can replace the scan.
+ * Every Job funded by one of the Customer's keys, newest first, from the Job
+ * index (`GET /api/market/jobs?customer=<address>`), with what each key holds.
  */
-export async function customerJobs(config: PublicConfig, pub: PublicClient, keyOf: (index: number) => Hex): Promise<CustomerJobs> {
-  const market = config.market;
-  if (!market) throw new Error('The marketplace is not deployed on this chain.');
-  const keys = await spentKeys(keyOf, pub);
-  const byAddress = new Map(keys.map((k) => [k.account.address.toLowerCase(), k]));
-  const [count, windows, block] = await Promise.all([
-    pub.readContract({ address: market.escrow, abi: escrowAbi, functionName: 'jobCount' }),
-    escrowWindows(market, pub),
-    pub.getBlock(),
-  ]);
-  const mine: { id: bigint; job: EscrowJob; key: SpentKey }[] = [];
-  if (keys.length > 0) {
-    const ids = Array.from({ length: Number(count) }, (_, i) => BigInt(i + 1));
-    for (let at = 0; at < ids.length; at += 12) {
-      const page = await Promise.all(
-        ids.slice(at, at + 12).map(async (id) => escrowJob(await pub.readContract({ address: market.escrow, abi: escrowAbi, functionName: 'getJob', args: [id] }))),
-      );
-      page.forEach((job, i) => {
-        const key = byAddress.get(job.customer.toLowerCase());
-        if (key) mine.push({ id: ids[at + i], job, key });
-      });
-    }
-  }
-  const jobs = await Promise.all(
-    mine.map(async (m): Promise<CustomerJob> => {
+export async function customerJobs(
+  config: PublicConfig,
+  pub: PublicClient,
+  keyOf: (index: number) => Hex,
+  api: <T>(path: string) => Promise<T>,
+): Promise<CustomerJobs> {
+  if (!config.market) throw new Error('The marketplace is not deployed on this chain.');
+  const [keys, block] = await Promise.all([spentKeys(keyOf, pub), pub.getBlock()]);
+  const perKey = await Promise.all(
+    keys.map(async (key) => {
+      const { jobs } = await api<{ jobs: JobView[] }>(`/api/market/jobs?customer=${key.account.address}&limit=200`);
       const [usdc, native] = await Promise.all([
-        pub.readContract({ address: config.book.token, abi: erc20Abi, functionName: 'balanceOf', args: [m.key.account.address] }),
-        pub.getBalance({ address: m.key.account.address }),
+        pub.readContract({ address: config.book.token, abi: erc20Abi, functionName: 'balanceOf', args: [key.account.address] }),
+        pub.getBalance({ address: key.account.address }),
       ]);
-      return { ...m, usdc, native };
+      return jobs.map((job): CustomerJob => ({ id: BigInt(job.id), job, key, usdc, native }));
     }),
   );
-  return { jobs: jobs.sort((a, b) => (a.id < b.id ? 1 : -1)), windows, now: block.timestamp };
+  return { jobs: perKey.flat().sort((a, b) => (a.id < b.id ? 1 : -1)), now: Number(block.timestamp) };
 }
 
 /** The documents of a Job the Customer key can open. */
@@ -118,7 +97,7 @@ export async function readJobDocuments(api: <T>(path: string) => Promise<T>, c: 
       () => null,
     ),
   ]);
-  const fields: [DocumentKind, Hex][] = [
+  const fields: [DocumentKind, Hex | null][] = [
     ['brief', job.briefHash],
     ['revision', job.revisionHash],
     ['delivery', job.deliveryHash],
@@ -126,7 +105,7 @@ export async function readJobDocuments(api: <T>(path: string) => Promise<T>, c: 
   ];
   const bodies: JobDocuments['bodies'] = {};
   for (const [kind, hash] of fields) {
-    if (/^0x0+$/.test(hash)) continue;
+    if (!hash) continue;
     const doc = kind === 'brief' ? brief : documents.find((d) => d.hash.toLowerCase() === hash.toLowerCase() && d.kind === kind);
     const opened = doc && (await openDocument(inbox.secretKey, doc.envelopes.customer, kind, hash));
     if (opened) bodies[kind as keyof JobDocuments['bodies']] = opened.body;

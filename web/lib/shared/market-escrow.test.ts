@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { encodeAbiParameters, encodeEventTopics, type Hex } from 'viem';
 import { namehash } from 'viem/ens';
-import { customerStanding, escrowAbi, escrowJob, fundedJob, jobTerms, type EscrowJob, type EscrowWindows } from './market-escrow';
+import { customerStanding, escrowAbi, fundedJob, jobTerms } from './market-escrow';
+import type { JobView } from './market-jobs';
 
 const escrow: Hex = '0xe9F6140518Ea97C86f2Cc36c710A2e6abF946f81';
 const provider: Hex = '0x945D639e2f7Ae1a5da8a9817E07f7C499095F061';
@@ -38,77 +39,83 @@ describe('fundedJob', () => {
 });
 
 describe('customerStanding', () => {
-  const w: EscrowWindows = { accept: 24n * 3600n, inspection: 72n * 3600n, response: 72n * 3600n, review: 14n * 86_400n };
-  const job = (j: Partial<EscrowJob>): EscrowJob => ({
-    customer,
-    fundedAt: 1_000n,
+  const job = (j: Partial<JobView>): JobView => ({
+    id: '5',
     status: 'Funded',
+    providerName: 'writer.agent.mistcash.eth',
+    providerNamehash: namehash('writer.agent.mistcash.eth'),
     provider,
-    deliverBy: 0n,
-    deliveryTime: 3600n,
-    price: 2_500_000n,
-    providerName: namehash('writer.agent.mistcash.eth'),
+    customer,
+    price: '2500000',
+    deliveryTime: 3600,
     briefHash,
-    deliveredAt: 0n,
+    fundedAt: 1_000,
+    acceptBy: 1_000 + 86_400,
+    deliverBy: null,
+    deliveredAt: null,
+    deliveryHash: null,
     revised: false,
-    deliveryHash: `0x${'00'.repeat(32)}`,
-    revisionHash: `0x${'00'.repeat(32)}`,
-    disputedAt: 0n,
-    customerBps: 0,
-    disputeHash: `0x${'00'.repeat(32)}`,
-    responseHash: `0x${'00'.repeat(32)}`,
-    closedAt: 0n,
-    score: 0,
+    revisionHash: null,
+    inspectBy: null,
+    disputedAt: null,
+    disputeHash: null,
+    respondBy: null,
+    responseHash: null,
+    customerBps: null,
+    rulingReason: null,
+    closedAt: null,
+    reviewBy: null,
+    paidToProvider: null,
+    platformFee: null,
+    refunded: null,
+    review: null,
+    fundTxHash: briefHash,
     ...j,
   });
 
-  it('names the status from the enum order', () => {
-    expect(escrowJob({ ...job({}), status: 5 }).status).toBe('Delivered');
-    expect(escrowJob({ ...job({}), status: 8 }).status).toBe('Ruled');
-  });
-
   it('lets the Customer reclaim a Funded Job only after the accept window', () => {
-    expect(customerStanding(job({}), w, 1_000n + w.accept).actions).toEqual([]);
-    expect(customerStanding(job({}), w, 1_000n + w.accept + 1n).actions).toEqual(['reclaim']);
-    expect(customerStanding(job({}), w, 1_000n).waiting?.until).toBe(1_000n + w.accept);
+    const j = job({});
+    expect(customerStanding(j, 87_400).actions).toEqual([]);
+    expect(customerStanding(j, 87_400).waiting?.until).toBe(87_400);
+    expect(customerStanding(j, 87_401).actions).toEqual(['reclaim']);
   });
 
   it('lets the Customer reclaim an Accepted Job only after the delivery deadline', () => {
-    const j = job({ status: 'Accepted', deliverBy: 5_000n });
-    expect(customerStanding(j, w, 5_000n).actions).toEqual([]);
-    expect(customerStanding(j, w, 5_001n).actions).toEqual(['reclaim']);
+    const j = job({ status: 'Accepted', acceptBy: null, deliverBy: 5_000 });
+    expect(customerStanding(j, 5_000).actions).toEqual([]);
+    expect(customerStanding(j, 5_001).actions).toEqual(['reclaim']);
   });
 
   it('offers accept, revise and dispute through the last second of the inspection window', () => {
-    const j = job({ status: 'Delivered', deliveredAt: 9_000n });
-    const last = 9_000n + w.inspection;
-    expect(customerStanding(j, w, last).actions).toEqual(['accept', 'revise', 'dispute']);
-    expect(customerStanding(j, w, last + 1n)).toEqual({ actions: [], waiting: null });
+    const j = job({ status: 'Delivered', acceptBy: null, inspectBy: 9_000 + 259_200 });
+    expect(customerStanding(j, 268_200).actions).toEqual(['accept', 'revise', 'dispute']);
+    expect(customerStanding(j, 268_201)).toEqual({ actions: [], waiting: null });
   });
 
   it('offers no second Revision', () => {
-    const j = job({ status: 'Delivered', deliveredAt: 9_000n, revised: true });
-    expect(customerStanding(j, w, 9_001n).actions).toEqual(['accept', 'dispute']);
+    const j = job({ status: 'Delivered', acceptBy: null, inspectBy: 9_000, revised: true });
+    expect(customerStanding(j, 8_000).actions).toEqual(['accept', 'dispute']);
   });
 
   it('waits on the Committee after a Dispute', () => {
-    const s = customerStanding(job({ status: 'Disputed', disputedAt: 2_000n }), w, 3_000n);
+    const s = customerStanding(job({ status: 'Disputed', acceptBy: null, respondBy: 2_000 }), 1_000);
     expect(s.actions).toEqual([]);
-    expect(s.waiting?.until).toBe(2_000n + w.response);
+    expect(s.waiting?.until).toBe(2_000);
   });
 
   it('offers one Review of a Released or Ruled Job through the last second of the review window', () => {
     for (const status of ['Released', 'Ruled'] as const) {
-      const j = job({ status, closedAt: 4_000n });
-      expect(customerStanding(j, w, 4_000n + w.review).actions).toEqual(['review']);
-      expect(customerStanding(j, w, 4_000n + w.review + 1n).actions).toEqual([]);
-      expect(customerStanding({ ...j, score: 4 }, w, 4_001n).actions).toEqual([]);
+      const j = job({ status, acceptBy: null, closedAt: 4_000, reviewBy: 4_000 + 1_209_600 });
+      expect(customerStanding(j, 1_213_600).actions).toEqual(['review']);
+      expect(customerStanding(j, 1_213_601).actions).toEqual([]);
+      const reviewed = { ...j, reviewBy: null, review: { score: 4, note: '', reviewedAt: 4_001, txHash: briefHash } };
+      expect(customerStanding(reviewed, 4_001).actions).toEqual([]);
     }
   });
 
-  it('offers nothing on Declined, Refunded or unknown Jobs', () => {
-    for (const status of ['None', 'Declined', 'Refunded'] as const) {
-      expect(customerStanding(job({ status, closedAt: 4_000n }), w, 4_001n)).toEqual({ actions: [], waiting: null });
+  it('offers nothing on Declined or Refunded Jobs', () => {
+    for (const status of ['Declined', 'Refunded'] as const) {
+      expect(customerStanding(job({ status, acceptBy: null, closedAt: 4_000 }), 4_001)).toEqual({ actions: [], waiting: null });
     }
   });
 });

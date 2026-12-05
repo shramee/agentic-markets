@@ -4,18 +4,12 @@
 import { decodeEventLog, isAddressEqual, parseAbi, type Address, type Hex } from 'viem';
 import { namehash } from './names';
 import type { ServiceView } from './market';
+import type { JobView } from './market-jobs';
 
 export const registryAbi = parseAbi(['function addressOf(bytes32 namehash) view returns (address)']);
 
 export const escrowAbi = parseAbi([
-  'struct Job { address customer; uint64 fundedAt; uint8 status; address provider; uint64 deliverBy; uint64 deliveryTime; uint256 price; bytes32 providerName; bytes32 briefHash; uint64 deliveredAt; bool revised; bytes32 deliveryHash; bytes32 revisionHash; uint64 disputedAt; uint16 customerBps; bytes32 disputeHash; bytes32 responseHash; uint64 closedAt; uint8 score; }',
   'function fund(bytes32 providerName, uint256 price, uint64 deliveryTime, bytes32 briefHash) returns (uint256 jobId)',
-  'function getJob(uint256 jobId) view returns (Job)',
-  'function jobCount() view returns (uint256)',
-  'function acceptWindow() view returns (uint64)',
-  'function inspectionWindow() view returns (uint64)',
-  'function responseWindow() view returns (uint64)',
-  'function REVIEW_WINDOW() view returns (uint64)',
   'function acceptDelivery(uint256 jobId)',
   'function requestRevision(uint256 jobId, bytes32 revisionHash)',
   'function dispute(uint256 jobId, bytes32 disputeHash)',
@@ -85,46 +79,6 @@ export function fundedJob(escrow: Address, logs: readonly { address: Address; da
   return null;
 }
 
-/** `MarketEscrow.Status`, in enum order. */
-export const JOB_STATUS = ['None', 'Funded', 'Accepted', 'Declined', 'Refunded', 'Delivered', 'Released', 'Disputed', 'Ruled'] as const;
-export type JobStatus = (typeof JOB_STATUS)[number];
-
-/** A Job as `getJob` returns it. */
-export interface EscrowJob {
-  customer: Address;
-  fundedAt: bigint;
-  status: JobStatus;
-  provider: Address;
-  deliverBy: bigint;
-  deliveryTime: bigint;
-  price: bigint;
-  providerName: Hex;
-  briefHash: Hex;
-  deliveredAt: bigint;
-  revised: boolean;
-  deliveryHash: Hex;
-  revisionHash: Hex;
-  disputedAt: bigint;
-  customerBps: number;
-  disputeHash: Hex;
-  responseHash: Hex;
-  closedAt: bigint;
-  score: number;
-}
-
-/** The raw `getJob` result with its status named. */
-export function escrowJob(raw: Omit<EscrowJob, 'status'> & { status: number }): EscrowJob {
-  return { ...raw, status: JOB_STATUS[raw.status] ?? 'None' };
-}
-
-/** The Escrow's windows, in seconds. */
-export interface EscrowWindows {
-  accept: bigint;
-  inspection: bigint;
-  response: bigint;
-  review: bigint;
-}
-
 /** What a Customer key can do on a Job. */
 export type CustomerAction = 'reclaim' | 'accept' | 'revise' | 'dispute' | 'review';
 
@@ -132,35 +86,33 @@ export type CustomerAction = 'reclaim' | 'accept' | 'revise' | 'dispute' | 'revi
 export interface CustomerStanding {
   actions: CustomerAction[];
   /** What happens next and the last second it can, for display. */
-  waiting: { what: string; until: bigint } | null;
+  waiting: { what: string; until: number } | null;
 }
 
 /**
- * Applies the Escrow's windows (all inclusive of their last second) to a Job at
- * chain time `now`, the way `MarketEscrow` checks them.
+ * Applies a Job's deadlines (each inclusive of its last second) at chain time
+ * `now`, the way `MarketEscrow` checks them.
  */
-export function customerStanding(job: EscrowJob, w: EscrowWindows, now: bigint): CustomerStanding {
+export function customerStanding(job: JobView, now: number): CustomerStanding {
   switch (job.status) {
-    case 'Funded': {
-      const until = job.fundedAt + w.accept;
-      return now > until ? { actions: ['reclaim'], waiting: null } : { actions: [], waiting: { what: 'The Provider accepts or declines', until } };
-    }
+    case 'Funded':
+      return job.acceptBy !== null && now <= job.acceptBy
+        ? { actions: [], waiting: { what: 'The Provider accepts or declines', until: job.acceptBy } }
+        : { actions: ['reclaim'], waiting: null };
     case 'Accepted':
-      return now > job.deliverBy
-        ? { actions: ['reclaim'], waiting: null }
-        : { actions: [], waiting: { what: job.revised ? 'The Provider redelivers' : 'The Provider delivers', until: job.deliverBy } };
-    case 'Delivered': {
-      const until = job.deliveredAt + w.inspection;
-      if (now > until) return { actions: [], waiting: null };
-      return { actions: job.revised ? ['accept', 'dispute'] : ['accept', 'revise', 'dispute'], waiting: { what: 'Inspection window', until } };
-    }
+      return job.deliverBy !== null && now <= job.deliverBy
+        ? { actions: [], waiting: { what: job.revised ? 'The Provider redelivers' : 'The Provider delivers', until: job.deliverBy } }
+        : { actions: ['reclaim'], waiting: null };
+    case 'Delivered':
+      if (job.inspectBy === null || now > job.inspectBy) return { actions: [], waiting: null };
+      return { actions: job.revised ? ['accept', 'dispute'] : ['accept', 'revise', 'dispute'], waiting: { what: 'Inspection window', until: job.inspectBy } };
     case 'Disputed':
-      return { actions: [], waiting: { what: 'The Provider responds, then the Committee rules', until: job.disputedAt + w.response } };
+      return { actions: [], waiting: job.respondBy === null ? null : { what: 'The Provider responds, then the Committee rules', until: job.respondBy } };
     case 'Released':
-    case 'Ruled': {
-      const until = job.closedAt + w.review;
-      return job.score === 0 && now <= until ? { actions: ['review'], waiting: { what: 'Review window', until } } : { actions: [], waiting: null };
-    }
+    case 'Ruled':
+      return job.reviewBy !== null && now <= job.reviewBy && !job.review
+        ? { actions: ['review'], waiting: { what: 'Review window', until: job.reviewBy } }
+        : { actions: [], waiting: null };
     default:
       return { actions: [], waiting: null };
   }

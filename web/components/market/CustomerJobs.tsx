@@ -21,13 +21,12 @@ import {
   type CustomerJobs as Loaded,
   type JobDocuments,
 } from '@/lib/client/jobs';
-import { MAX_NOTE_BYTES, customerStanding, type CustomerAction, type JobStatus } from '@/lib/shared/market-escrow';
+import { MAX_NOTE_BYTES, customerStanding, type CustomerAction } from '@/lib/shared/market-escrow';
+import type { JobStatus } from '@/lib/shared/market-jobs';
 
-const when = (t: bigint) => new Date(Number(t) * 1000).toLocaleString();
-const ZERO_HASH = /^0x0+$/;
+const when = (t: number) => new Date(t * 1000).toLocaleString();
 
 const STATUS_TAG: Record<JobStatus, string> = {
-  None: '',
   Funded: 'azure',
   Accepted: 'azure',
   Delivered: 'coral',
@@ -40,19 +39,19 @@ const STATUS_TAG: Record<JobStatus, string> = {
 
 export function CustomerJobs() {
   const t = useToken();
-  const { config, publicClient, customerKey, task } = useMist();
+  const { config, publicClient, customerKey, api, task } = useMist();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<bigint | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setLoaded(await customerJobs(config, publicClient, customerKey));
+      setLoaded(await customerJobs(config, publicClient, customerKey, api));
       setLoadError(null);
     } catch (e) {
       setLoadError((e as Error).message);
     }
-  }, [config, publicClient, customerKey]);
+  }, [config, publicClient, customerKey, api]);
 
   // Read on mount and whenever a console task ends: a hire adds a Job and an action changes one.
   useEffect(() => {
@@ -80,7 +79,7 @@ export function CustomerJobs() {
           <table className="log">
             <tbody>
               {loaded.jobs.map((j) => {
-                const standing = customerStanding(j.job, loaded.windows, loaded.now);
+                const standing = customerStanding(j.job, loaded.now);
                 return (
                   <tr key={j.id.toString()}>
                     <td>
@@ -90,10 +89,10 @@ export function CustomerJobs() {
                       </div>
                     </td>
                     <td>
-                      <AddressLink address={j.job.provider} />
+                      {j.job.providerName ?? <AddressLink address={j.job.provider} />}
                     </td>
                     <td>
-                      {t.format(j.job.price)} {t.symbol}
+                      {t.format(BigInt(j.job.price))} {t.symbol}
                     </td>
                     <td>
                       <span className={`tag ${STATUS_TAG[j.job.status]}`}>{j.job.status}</span>
@@ -131,7 +130,7 @@ function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onCl
   const [done, setDone] = useState<{ label: string; tx: string } | null>(null);
 
   const { job } = c;
-  const standing = useMemo(() => customerStanding(job, loaded.windows, loaded.now), [job, loaded]);
+  const standing = useMemo(() => customerStanding(job, loaded.now), [job, loaded]);
 
   // The documents change with the Job: a Revision brings a new Delivery.
   const stamp = `${job.status}:${job.deliveryHash}:${job.revisionHash}:${job.disputeHash}`;
@@ -167,7 +166,7 @@ function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onCl
   const noGas = c.native === 0n;
   const can = (a: CustomerAction) => standing.actions.includes(a);
   const noteBytes = new TextEncoder().encode(text).length;
-  const refundOnKey = (job.status === 'Refunded' || job.status === 'Declined' || (job.status === 'Ruled' && job.customerBps > 0)) && c.usdc > 0n;
+  const refundOnKey = (job.status === 'Refunded' || job.status === 'Declined' || (job.status === 'Ruled' && !!job.customerBps)) && c.usdc > 0n;
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={`Job ${c.id}`}>
@@ -185,10 +184,13 @@ function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onCl
         <div className="panel-body">
           <div className="fee" aria-label="Job terms">
             <Row label="Provider">
-              <AddressLink address={job.provider} />
+              <span className="row" style={{ gap: 6 }}>
+                {job.providerName && <span>{job.providerName}</span>}
+                <AddressLink address={job.provider} />
+              </span>
             </Row>
             <Row label="Price">
-              {t.format(job.price)} {t.symbol}
+              {t.format(BigInt(job.price))} {t.symbol}
             </Row>
             <Row label="Customer key">
               <span className="row" style={{ gap: 6 }}>
@@ -201,8 +203,12 @@ function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onCl
             {standing.waiting && (
               <Row label={standing.waiting.what}>until {when(standing.waiting.until)}</Row>
             )}
-            {job.status === 'Ruled' && <Row label="Ruling">{job.customerBps / 100}% of the price to you</Row>}
-            {job.score > 0 && <Row label="Your Review">{job.score} / 5</Row>}
+            {job.status === 'Ruled' && job.customerBps !== null && <Row label="Ruling">{job.customerBps / 100}% of the price to you</Row>}
+            {job.review && (
+              <Row label="Your Review">
+                {job.review.score} / 5{job.review.note && `: ${job.review.note}`}
+              </Row>
+            )}
           </div>
 
           {refundOnKey && (
@@ -213,7 +219,7 @@ function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onCl
           {docsError && <div className="notice error">{docsError}</div>}
           {docs?.bodies.brief && <Doc title="Your brief" body={docs.bodies.brief} />}
           {docs?.bodies.revision && <Doc title="Your Revision note" body={docs.bodies.revision} />}
-          {!ZERO_HASH.test(job.deliveryHash) &&
+          {job.deliveryHash &&
             (docs ? (
               docs.bodies.delivery ? (
                 <Doc title="Delivery" body={docs.bodies.delivery} />
@@ -252,7 +258,7 @@ function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onCl
               )}
               {can('reclaim') && (
                 <button className="btn coral" disabled={!!task || noGas} onClick={() => run('Reclaim', [ACTION_STAGES.send], (ctx) => reclaim(ctx, c))}>
-                  Reclaim {t.format(job.price)} {t.symbol}
+                  Reclaim {t.format(BigInt(job.price))} {t.symbol}
                 </button>
               )}
               {can('review') && (
