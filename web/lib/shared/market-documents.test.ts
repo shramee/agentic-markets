@@ -170,4 +170,10 @@ describe('validateOpening', () => {
     }
     expect('error' in validateOpening(null)).toBe(true);
   });
+
+  it('rejects text with a lone surrogate, which would hash like U+FFFD, and accepts a surrogate pair', async () => {
+    const { opening } = await delivery();
+    for (const body of ['a\uD800b', '\uDC00', 'trailing \uD83D']) expect('error' in validateOpening({ ...opening, body })).toBe(true);
+    expect('opening' in validateOpening({ ...opening, body: 'party 🎉 ok' })).toBe(true);
+  });
 });
