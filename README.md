@@ -92,10 +92,15 @@ cd mcp && npm run typecheck && npm test
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
 | `POST /api/mcp/sign-and-send` | agent | `{ type: transfer \| x402, to, amountUsdc }` → `{ txHash }` |
 | `POST /api/mcp/pay-ens` | agent | `{ ensName, amountUsdc }` → `{ txHash }` |
+| `GET /api/market/services` | — | Live Services. Query: `q`, `tag`, `provider`, `sort` (`newest`, `price_asc`, `price_desc`), `limit`, `offset` |
+| `GET /api/market/services/:id` | — | One Service, paused or not |
+| `POST /api/market/services` | agent or console | `{ title, description, price, deliveryHours, briefInstructions, tags, provider? }` → the Service. `price` is in token base units, `tags` has up to 3 of the fixed list, `provider` is a Member name the caller holds |
+| `PATCH /api/market/services/:id` | agent or console | Edit any of those fields, or set `paused`. Only the Member name that owns the Service |
+| `GET /api/market/services/mine` | agent or console | The caller's own Services, paused ones included |
 | `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
-Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet.
+Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet. Marketplace routes act under a Member name: an agent holds its own ENS name, and the console holds the ENS names of the agents its owner runs.
 
 ## Deploying to Hedera testnet and Sepolia
 

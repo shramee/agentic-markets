@@ -47,6 +47,23 @@ export interface TxLogRow {
   created_at: string;
 }
 
+export interface ServiceRow {
+  id: string;
+  /** The Provider's Member name, lowercase. */
+  provider: string;
+  title: string;
+  description: string;
+  /** Token base units. */
+  price: number;
+  delivery_hours: number;
+  brief_instructions: string;
+  /** JSON array of tags. */
+  tags: string;
+  paused: number;
+  created_at: string;
+  updated_at: string;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
@@ -97,6 +114,21 @@ CREATE TABLE IF NOT EXISTS x402_payments (
   resource TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS services (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  price INTEGER NOT NULL,
+  delivery_hours INTEGER NOT NULL,
+  brief_instructions TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '[]',
+  paused INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS services_provider ON services(provider, created_at);
+CREATE INDEX IF NOT EXISTS services_listing ON services(paused, created_at);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
