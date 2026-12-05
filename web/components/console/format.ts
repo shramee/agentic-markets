@@ -1,6 +1,6 @@
-import { formatEther, formatUnits } from 'viem';
+import { formatEther } from 'viem';
 import { useMist } from '@/lib/client/MistProvider';
-import { toUnits } from '@/lib/shared/config';
+import { formatToken, toUnits } from '@/lib/shared/config';
 
 export const native = (wei: bigint) => Number(formatEther(wei)).toLocaleString(undefined, { maximumFractionDigits: 4 });
 
@@ -12,12 +12,7 @@ export function useToken() {
   return {
     decimals,
     symbol,
-    /** Base units -> "1,234.50". */
-    format: (units: bigint | number | string, digits = 2) =>
-      Number(formatUnits(BigInt(units), decimals)).toLocaleString(undefined, {
-        minimumFractionDigits: Math.min(digits, decimals),
-        maximumFractionDigits: decimals,
-      }),
+    format: (units: bigint | number | string, digits = 2) => formatToken(units, decimals, digits),
     /** "12.5" -> base units, or null when the input is not an amount. */
     parse: (amount: string): bigint | null => {
       try {

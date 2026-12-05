@@ -34,6 +34,13 @@ export const toUnits = (amount: string | number, decimals: number) => parseUnits
 /** Base units -> "12.5". */
 export const fromUnits = (units: bigint | number | string, decimals: number) => formatUnits(BigInt(units), decimals);
 
+/** Base units -> "1,234.50" at the token's decimals. */
+export const formatToken = (units: bigint | number | string, decimals: number, digits = 2) =>
+  Number(formatUnits(BigInt(units), decimals)).toLocaleString(undefined, {
+    minimumFractionDigits: Math.min(digits, decimals),
+    maximumFractionDigits: decimals,
+  });
+
 export function chainOf(c: Pick<PublicConfig, 'chainId' | 'chainName' | 'rpcUrl' | 'nativeSymbol' | 'explorerUrl'>) {
   return defineChain({
     id: c.chainId,
