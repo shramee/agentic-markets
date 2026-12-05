@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Hedera testnet (296): TestUSDC listed on the MIST reserve, Uniswap v4 with a
-# native HBAR / TestUSDC pool, a funded relayer, and web/.env.local for the app.
+# native HBAR / TestUSDC pool, the RelayRouter, a funded relayer, and
+# web/.env.local for the app.
 #
 #   scripts/hedera.sh up       Deploy what is missing, seed the pool, write env
 #   scripts/hedera.sh status   Print the deployment and balances
@@ -156,6 +157,14 @@ PY
     --value "$(python3 -c "print(int($SEED_HBAR * 1.02 * 10**18))")"
 }
 
+router() {
+  has_code "$(book relayRouter)" && return
+  echo "== deploying RelayRouter"
+  put relayRouter "$(create "$ROOT/contracts" src/RelayRouter.sol:RelayRouter \
+    "$(book chamber)" "$(book poolManager)" "$(book usdc)" $POOL_FEE $TICK_SPACING)"
+  has_code "$(book relayRouter)" || die "RelayRouter deploy failed"
+}
+
 relayer() {
   local bal; bal=$(cast balance "$RELAYER" --rpc-url "$RPC_URL" --ether)
   if python3 -c "import sys; sys.exit(0 if $bal < $RELAYER_HBAR / 2 else 1)"; then
@@ -178,6 +187,8 @@ MIST_REGISTRAR_ADDRESS=$(book registrar)
 MIST_RESERVE_ADDRESS=$(book reserve)
 MIST_VERIFIER_ADDRESS=$(book verifier)
 USDC_ADDRESS=$(book usdc)
+RELAY_ROUTER_ADDRESS=$(book relayRouter)
+UNISWAP_QUOTER_ADDRESS=$(book quoter)
 GAS_RELAYER_KEY=$RELAYER_KEY
 RESERVE_ADMIN_KEY=$DEPLOYER_KEY
 KEY_ENCRYPTION_SECRET=$(cat "$DEV/secret")
@@ -196,6 +207,7 @@ case "${1:-up}" in
     usdc
     uniswap
     pool
+    router
     relayer
     write_env
     "$0" status
