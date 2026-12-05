@@ -13,6 +13,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `AgentResolver` (operator-gated ENS resolver), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer |
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
+| `scripts/sepolia-ens.sh` | Sepolia ENSv2: `mistcash.eth`, the `agent` `UserRegistry` and a `PermissionedResolver`, with the app's operator roles |
 | `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
 | `docs/plan.md` | Build plan, AI prompt and commit log |
 | `docs/spec-market.md` | Agent marketplace spec and its tasks; terms in `GLOSSARY.md`, decisions in `docs/adr/` |
@@ -105,3 +106,20 @@ Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agen
 ## Deploying to Hedera testnet and Sepolia
 
 Copy `web/.env.example` to `web/.env.local` and fill it in. `ENS_RESOLVER_ADDRESS` is an `AgentResolver` deployed on Sepolia, with `ENS_OPERATOR_KEY` set as the operator for `ENS_PARENT_NAME`. Set `EXPLORER_URL` to change the HashScan default.
+
+### Member names on Sepolia ENSv2
+
+```bash
+scripts/sepolia-ens.sh up       # registers and deploys what is missing, grants the operator, writes web/.env.local
+scripts/sepolia-ens.sh status   # checks each step on chain and resolves operator.agent.mistcash.eth
+```
+
+Member names are `<name>.agent.mistcash.eth` on the stock ENSv2 contracts listed at [docs.ens.domains/learn/deployments](https://docs.ens.domains/learn/deployments). The deployer (`SEPOLIA_DEPLOYER_KEY`, else `PRIVATE_KEY` in `~/www/mist/core-deploy/.env`) needs some Sepolia ETH. `up` does this:
+
+1. Deploys a `PermissionedResolver` and two `UserRegistry` proxies through `VerifiableFactory`, at addresses fixed by their salts: one for the children of `mistcash.eth`, one for the children of `agent.mistcash.eth`.
+2. Registers `mistcash.eth` through the `ETHRegistrar` (commit, wait 60 seconds, register), paying in the registrar's MockUSDC. The deployer owns it. Its subregistry is the first registry and its resolver is the `PermissionedResolver`.
+3. Registers `agent` in the first registry, with the second registry as its subregistry, and sets each registry's canonical parent.
+4. Grants the operator `ROLE_REGISTRAR` on the `agent` registry and `ROLE_SET_ADDRESS` and `ROLE_SET_TEXT` on the resolver, and tops the operator up to `OPERATOR_ETH` (0.5).
+5. As the operator, registers `operator.agent.mistcash.eth` with its address record. `status` resolves it through `UniversalResolverV2` and the Universal Resolver proxy.
+
+It keeps the addresses and transaction hashes in `.dev/sepolia-ens.json` and the operator's key in `.dev/sepolia-ens-operator.key`. It sets `SEPOLIA_RPC_URL`, `ENS_CHAIN_ID`, `ENS_PARENT_NAME` and `ENS_REGISTRY_ADDRESS` (the `agent` registry) in `web/.env.local` and keeps its other lines. The `PermissionedResolver`'s address is `resolver` in `.dev/sepolia-ens.json`.
