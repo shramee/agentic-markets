@@ -9,7 +9,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | Path | What it is |
 | --- | --- |
 | `web/` | Next.js app: landing page, `/app` console, API routes and services |
-| `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc` |
+| `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc`, and the marketplace Customer tools `find_services`, `hire_service`, `accept_delivery`, `request_revision`, `dispute_job`, `review_job` |
 | `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer, `MemberRegistry`, `MarketEscrow` and the Committee account |
 | `scripts/committee/` | Hedera SDK helper behind `hedera.sh`: creates the Committee account and signs its transactions with the threshold key list |
