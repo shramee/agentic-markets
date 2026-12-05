@@ -6,6 +6,7 @@ import { fromUnits, toUnits } from '@/lib/shared/config';
 import { useMist } from '@/lib/client/MistProvider';
 import { AddressLink, TxLink } from './Links';
 import { native, useToken } from './format';
+import { RelayFee, useRelayQuote } from './RelayFee';
 
 export function TreasuryPanel() {
   const t = useToken();
@@ -91,16 +92,22 @@ export function TreasuryPanel() {
   );
 }
 
-/** A ZK withdrawal from the shielded balance to any address, sent by the relayer. */
+/** A ZK withdrawal from the shielded balance to any address, sent by the relayer and paid out of the withdrawal. */
 function Withdraw() {
   const t = useToken();
-  const { shielded, address, withdraw, task } = useMist();
+  const { shielded, address, withdraw, task, unlocked } = useMist();
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [done, setDone] = useState<{ hash: Hex; to: string; amount: bigint } | null>(null);
   const units = t.parse(amount) ?? 0n;
+  const fee = useRelayQuote(unlocked && units > 0n && isAddress(to) ? { recipient: to as Hex } : null);
+  const maxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
   const problem =
-    to && !isAddress(to) ? 'Enter a 0x address.' : units > shielded ? 'That is more than your shielded balance.' : null;
+    to && !isAddress(to)
+      ? 'Enter a 0x address.'
+      : units + maxIn > shielded
+        ? `That and the relay fee are more than your shielded balance.`
+        : null;
 
   return (
     <div className="stack-sm">
@@ -121,12 +128,14 @@ function Withdraw() {
           </button>
         </span>
       </div>
+      {isAddress(to) && units > 0n && <RelayFee {...fee} recipientLabel="the recipient" />}
       {problem && <span className="faint" style={{ fontSize: 13 }}>{problem}</span>}
       <button
         className="btn ghost"
-        disabled={!!task || !isAddress(to) || units <= 0n || !!problem}
+        disabled={!!task || !isAddress(to) || units <= 0n || !!problem || !fee.quote}
         onClick={async () => {
-          const hash = await withdraw(to as Hex, units);
+          if (!fee.quote) return;
+          const hash = await withdraw(to as Hex, units, fee.quote);
           if (hash) {
             setDone({ hash, to, amount: units });
             setAmount('');
@@ -141,7 +150,8 @@ function Withdraw() {
         </div>
       )}
       <span className="faint" style={{ fontSize: 12 }}>
-        One proof in this browser; a relayer submits it, so the chain does not show your wallet.
+        One proof in this browser; a relayer submits it, so the chain does not show your wallet. The relay fee comes out of
+        the same withdrawal.
       </span>
     </div>
   );

@@ -1,16 +1,17 @@
 // AgentService: ephemeral agent EOAs, their keys (encrypted at rest), API
-// keys, gas drips, spend logs, and each agent's shielded inbox.
+// keys, spend logs, and each agent's shielded inbox.
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import { bytesToHex, parseEther, type Hex } from 'viem';
+import { bytesToHex, erc20Abi, formatEther, isAddressEqual, parseEther, parseEventLogs, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { hostName, validLabel } from '@/lib/shared/names';
 import { encodeReceive, open, MIST_RECEIVE_KEY, REVIEWS_KEY, type Envelope } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
-import { balances, formatToken, mistChain, sendFrom } from '../chain';
+import { balances, formatToken, mistChain } from '../chain';
 import { db, now, type AgentRow, type TxLogRow, type TxType } from '../db';
 import { env } from '../env';
 import { ME, agentClient, agentKey, agentReceive } from '../mist';
+import { quoteRelay } from '../relay';
 import { encrypt } from '../secrets';
 import { EnsService } from './ens';
 import { remaining, spentToday, validLimits } from './policy';
@@ -76,7 +77,7 @@ export const AgentService = {
     return db().prepare('SELECT * FROM agents WHERE owner_hash = ? ORDER BY created_at DESC').all(ownerHash) as unknown as AgentRow[];
   },
 
-  /** Fresh EOA + policy + gas, and `<name>.<parent>` when ENS is on. */
+  /** Fresh EOA + policy, and `<name>.<parent>` when ENS is on. Funding brings its gas. */
   async create(input: CreateAgentInput) {
     const limitsError = validLimits(input.maxPerTx, input.dailyLimit);
     if (limitsError) throw new Error(limitsError);
@@ -104,7 +105,6 @@ export const AgentService = {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(id, input.ownerHash, input.name, ensSubname, input.device ?? null, input.path ?? null, account.address, encrypt(pk), input.maxPerTx, input.dailyLimit, at, at);
-    await AgentService.dripGas(account.address);
     return get(id)!;
   },
 
@@ -128,11 +128,6 @@ export const AgentService = {
       creating.set(key, pending);
     }
     return pending;
-  },
-
-  /** Native gas from the relayer, so the agent can sign its own transfers. */
-  async dripGas(address: Hex) {
-    await sendFrom(mistChain().relayer, { to: address, value: parseEther(env().gasDrip) });
   },
 
   /** Throws when another agent of the owner holds this binding. */
@@ -187,17 +182,42 @@ export const AgentService = {
     return client.total(client.unspent(env().book.reserve, ME));
   },
 
-  /** Withdraw the whole shielded inbox to the agent's EOA (one ZK spend, relayed). */
+  /**
+   * Withdraw the whole shielded inbox to the agent's EOA: one ZK spend through
+   * the RelayRouter, which pays the relayer out of it and, when the agent's
+   * gas is below half of AGENT_GAS, buys AGENT_GAS for it.
+   */
   async sweepInbox(agent: AgentRow) {
     const synced = await AgentService.syncInbox(agent);
     const { client, save, ensureMember, account } = await agentClient(synced);
-    const amount = client.total(client.unspent(env().book.reserve, ME));
+    const e = env();
+    const amount = client.total(client.unspent(e.book.reserve, ME));
     if (amount === 0n) throw new Error('The shielded inbox is empty.');
+    const { native } = await balances(account.address);
+    if (!(await client.isMember(e.book.reserve, ME)) && native === 0n) {
+      throw new Error(`The agent signs its own reserve join and holds no ${e.nativeSymbol}: top it up from its card first.`);
+    }
     await ensureMember();
+    const gas = native < parseEther(e.relay.agentGas) / 2n ? e.relay.agentGas : '0';
+    const quote = await quoteRelay({ recipient: account.address, gas });
+    if (BigInt(quote.terms.swapToFeeAmount) > amount) {
+      throw new Error(`The inbox holds ${await formatToken(amount)}; relaying it swaps ${await formatToken(quote.terms.swapToFeeAmount)} for the fee.`);
+    }
     try {
-      const { receipt } = await client.spend({ id: ME, reserve: env().book.reserve, amount: 0n, withdraw: amount, withdrawTo: account.address });
-      AgentService.log(agent.id, 'fund', `${agent.name} inbox`, Number(amount), receipt.transactionHash);
-      return { txHash: receipt.transactionHash, amount };
+      const { receipt } = await client.spend({
+        id: ME,
+        reserve: e.book.reserve,
+        amount: 0n,
+        withdraw: amount,
+        withdrawTo: quote.router,
+        txPayload: BigInt(quote.payload),
+      });
+      // What reached the agent: the withdrawal less what the swap spent.
+      const received = parseEventLogs({ abi: erc20Abi, logs: receipt.logs as never, eventName: 'Transfer' })
+        .filter((l) => isAddressEqual(l.address, e.book.token) && isAddressEqual(l.args.to, account.address))
+        .reduce((sum, l) => sum + l.args.value, 0n);
+      AgentService.log(agent.id, 'fund', `${agent.name} inbox`, Number(received), receipt.transactionHash);
+      return { txHash: receipt.transactionHash, amount: received, quote };
     } finally {
       save();
     }
@@ -206,7 +226,6 @@ export const AgentService = {
   async view(agent: AgentRow): Promise<AgentView> {
     const synced = await AgentService.syncInbox(agent);
     const [{ usdc, native }, shielded] = await Promise.all([balances(synced.address as Hex), AgentService.shieldedBalance(synced)]);
-    const { formatEther } = await import('viem');
     return {
       id: synced.id,
       name: synced.name,

@@ -51,7 +51,21 @@ function read() {
     },
     relayerKey: need('GAS_RELAYER_KEY') as Hex,
     reserveAdminKey: need('RESERVE_ADMIN_KEY') as Hex,
-    gasDrip: opt('GAS_DRIP', '0.05'),
+    relay: {
+      router: need('RELAY_ROUTER_ADDRESS') as Hex,
+      quoter: need('UNISWAP_QUOTER_ADDRESS') as Hex,
+      /** Gas the relayer allows a relayed spend; Hedera charges at least 80% of it. */
+      gasLimit: BigInt(opt('RELAY_GAS_LIMIT', '2000000')),
+      /** Gas the relayer allows a private send, which a fee withdrawal pays for. */
+      privateSendGasLimit: BigInt(opt('PRIVATE_SEND_GAS_LIMIT', '1200000')),
+      /** The relayer's cut on top of its max gas cost. */
+      cutBps: Number(opt('RELAYER_CUT_BPS', '1000')),
+      slippageBps: Number(opt('SWAP_SLIPPAGE_BPS', '100')),
+      /** Native gas bought for an agent when it is funded, in display units. */
+      agentGas: opt('AGENT_GAS', '2'),
+    },
+    /** Decimals of native value inside the EVM: Hedera's tinybars are 8, while its RPC speaks 18. */
+    nativeEvmDecimals: Number(opt('NATIVE_EVM_DECIMALS', chainId === 295 || chainId === 296 ? '8' : '18')),
     ens: readEns(),
     keySecret: need('KEY_ENCRYPTION_SECRET'),
     x402PayTo: (process.env.X402_PAY_TO || null) as Hex | null,
@@ -81,6 +95,7 @@ export async function publicConfig(): Promise<PublicConfig> {
     book: e.book,
     ensParent: e.ens?.parent ?? null,
     devWallet: e.devWallet,
+    agentGas: e.relay.agentGas,
     mcp: { serverPath: e.mcpServerPath, apiUrl: e.publicUrl },
   };
 }

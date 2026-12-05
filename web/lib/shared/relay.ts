@@ -1,16 +1,43 @@
 import { toFunctionSelector, type Hex } from 'viem';
 
 /**
- * Calls that carry their own authorization (a proof, a reserve signature), so
- * the relayer submits them and the user's address never signs them.
+ * MIST spends carry their own authorization (a proof), so the relayer submits
+ * them. A withdrawal goes through the RelayRouter, which pays the relayer out
+ * of it (docs/relay-middleware.md).
  */
-export const RELAYED_SELECTORS = {
-  handleZkp: toFunctionSelector('handleZkp(uint256[8],uint256[14],uint256[])'),
-  registerUser: toFunctionSelector('registerUser(address,uint256,uint256,address,bytes)'),
-} as const;
+export const HANDLE_ZKP = toFunctionSelector('handleZkp(uint256[8],uint256[14],uint256[])');
 
-export function relayedCall(data: Hex): keyof typeof RELAYED_SELECTORS | null {
-  const sel = data.slice(0, 10).toLowerCase();
-  for (const [name, s] of Object.entries(RELAYED_SELECTORS)) if (s === sel) return name as keyof typeof RELAYED_SELECTORS;
-  return null;
+export const isSpend = (data: Hex) => data.slice(0, 10).toLowerCase() === HANDLE_ZKP;
+
+/** The terms a spend binds as `txPayload`. `relayerFee` counts in the EVM's native unit (tinybars on Hedera). */
+export interface RelayTerms {
+  swapToFeeAmount: bigint;
+  relayerFee: bigint;
+  finalRecipient: Hex;
+}
+
+/** What a relayed withdrawal costs, quoted before proving. Bigints travel as decimal strings. */
+export interface RelayQuote {
+  /** The spend withdraws `swapToFeeAmount` (plus any amount for the recipient) to this router. */
+  router: Hex;
+  terms: { swapToFeeAmount: string; relayerFee: string; finalRecipient: Hex };
+  /** The `txPayload` the proof binds. */
+  payload: string;
+  /** Relayed transactions the fee pays for: 2 when it also covers a private send. */
+  covers: number;
+  /** The relayer's fee: `gasLimit` at `gasPrice` (wei), plus `cutBps`. */
+  gasLimit: string;
+  gasPrice: string;
+  cutBps: number;
+  /** Native amounts in display units: the relayer's fee and the gas bought for the recipient. */
+  feeNative: string;
+  gasNative: string;
+  /** Token units the swap spends on each, at the quoted price. */
+  feeIn: string;
+  gasIn: string;
+}
+
+export function termsOf(q: RelayQuote): RelayTerms {
+  const t = q.terms;
+  return { swapToFeeAmount: BigInt(t.swapToFeeAmount), relayerFee: BigInt(t.relayerFee), finalRecipient: t.finalRecipient };
 }

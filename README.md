@@ -26,7 +26,9 @@ scripts/hedera.sh up                      # deploys what is missing, seeds the p
 (cd web && npm install && npm run dev)    # http://localhost:3000
 ```
 
-`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. `scripts/hedera.sh status` prints the deployment and balances.
+`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. `scripts/hedera.sh add-liquidity HBAR` adds HBAR and the TestUSDC it takes to the pool at its current price: relay fees take HBAR out of the pool, so it needs topping up. `scripts/hedera.sh status` prints the deployment and balances.
+
+Your browser wallet needs testnet HBAR (from the [Hedera faucet](https://portal.hedera.com/faucet)): it pays for its own reserve join, deposits and test-USDC mints. Every spend is relayed and pays for itself.
 
 ## Run it locally
 
@@ -52,15 +54,17 @@ In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 
 ```bash
 cd contracts && forge test                                # RelayRouter against a real v4 PoolManager
-cd web && npm run typecheck && npm test && npm run e2e   # e2e: MIST flows against anvil
+cd web && npm run typecheck && npm test && npm run e2e   # e2e: MIST flows through the running app's relayer (APP_URL)
 cd mcp && npm run typecheck && npm test
 ```
 
 ## How it works
 
-**Treasury (browser).** `MistTreasuryService` wraps `MistClient` from `@mistcash/sdk`. Your MIST secret comes from a wallet signature, and notes are kept in `localStorage`. Proofs run in a Web Worker (`createWorkerProver({ webgpu: true })`), which falls back to the CPU. Spends and reserve joins carry their own authorization, so `/api/relay` submits them from the relayer and your address never signs them.
+**Treasury (browser).** `MistTreasuryService` wraps `MistClient` from `@mistcash/sdk`. Your MIST secret comes from a wallet signature, and notes are kept in `localStorage`. Proofs run in a Web Worker (`createWorkerProver({ webgpu: true })`), which falls back to the CPU. Spends carry their own authorization (a proof), so `/api/relay` submits them from the relayer and your address never signs them. Reserve joins and deposits come from your wallet.
 
-**Agents (server).** `AgentService` makes a fresh EOA, encrypts its key with AES-256-GCM under `KEY_ENCRYPTION_SECRET`, and drips gas. `PolicyService` checks `max_per_tx` and `daily_limit` (a UTC day) before any agent key signs. With ENS on, an agent also gets `<name>.<parent>`.
+**Relay fees.** The relayer is paid for every spend it submits: its max gas cost (`RELAY_GAS_LIMIT` × gas price) plus `RELAYER_CUT_BPS` (10%), in HBAR. A withdrawal goes to the `RelayRouter` middleware and binds its terms as `txPayload = keccak256(abi.encode(swapToFeeAmount, relayerFee, finalRecipient)) >> 8`. The router submits the spend, sells `swapToFeeAmount` of TestUSDC on Uniswap v4, pays `relayerFee` to the relayer, and sends the rest to `finalRecipient`: the agent's gas and its tokens. `/api/relay/quote` sets those terms before proving, and the console shows them before every spend. A private payment stays a note, so a fee withdrawal to the relayer goes first and pays for both transactions. [docs/relay-middleware.md](docs/relay-middleware.md) has the design.
+
+**Agents (server).** `AgentService` makes a fresh EOA and encrypts its key with AES-256-GCM under `KEY_ENCRYPTION_SECRET`. An agent gets its gas when it is funded: the funding spend buys `AGENT_GAS` HBAR for it on Uniswap, as does a sweep of its shielded inbox when it runs low. It signs its own transfers, deposits and reserve join with that gas. `PolicyService` checks `max_per_tx` and `daily_limit` (a UTC day) before any agent key signs. With ENS on, an agent also gets `<name>.<parent>`.
 
 **MCP accounts.** API keys belong to the console owner, not to an agent, and the server stores only their hashes. The MCP server sends its **device name** (`MIST_AGENT_DEVICE`, else the hostname) and **agent path** (`MIST_AGENT_PATH`, else the client's first workspace root, else its working directory) with every call. The server runs the call as the owner's agent bound to that device and path. If none is bound, it creates one named `<folder>-<device>` with default caps (`AGENT_DEFAULT_MAX_PER_TX`, `AGENT_DEFAULT_DAILY_LIMIT`). Agents made in the console can be bound to a device and path ahead of time, so they are funded before their first call.
 
@@ -88,8 +92,8 @@ cd mcp && npm run typecheck && npm test
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
 | `POST /api/mcp/sign-and-send` | agent | `{ type: transfer \| x402, to, amountUsdc }` → `{ txHash }` |
 | `POST /api/mcp/pay-ens` | agent | `{ ensName, amountUsdc }` → `{ txHash }` |
-| `POST /api/relay` | — | Submit a Chamber `handleZkp` or a registrar `registerUser` |
-| `POST /api/faucet` | — | Test USDC |
+| `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
+| `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
 Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet.
 
