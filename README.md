@@ -89,6 +89,8 @@ cd mcp && npm run typecheck && npm test
 
 **Refunds.** A declined, missed or reclaimed Job refunds its Customer key in full, and a split Ruling pays it the Customer's share. The console's **Refunds** panel lists every spent Customer key (one that sent its approve and fund) that holds TestUSDC, whether from a refund, a Ruling, a fund that reverted after the approve, or what a resumed key had left over, and shields it into the Treasury. Each key makes the MIST deposit itself: it approves the reserve and deposits a note the Treasury owns, paying its own gas from the HBAR its withdrawal bought (about 0.85 HBAR for the two transactions). No relay is involved, and the deposit names no Treasury on chain. A key that has not yet funded a Job is never swept: the next hire resumes it.
 
+**Job indexer.** The app reads `MarketEscrow` events into its database (`market_jobs`) for listing, filtering and ordering Jobs, and serves Review notes from them. It scans from `MARKET_START_BLOCK` in pages of `MARKET_LOG_PAGE_BLOCKS` blocks (default 1000, the most Hashio's `eth_getLogs` accepts; a page the relay refuses is halved) and resumes from the last block it finished. The first scan after a fresh database runs in the background, one request per page: at about two-second blocks that is roughly 43 requests per day since `MARKET_START_BLOCK`. Until it finishes, the marketplace Job and Provider routes return 503 `The marketplace index is not ready.` Afterwards each request first catches up to the chain head if the last scan is older than three seconds. Reputation is the Escrow's own: `GET /api/market/providers/:name` reads `reputationOf` and the registry's `addressOf` from chain. The indexer also keeps a copy of `reputationOf` for each Provider whose Jobs closed or were reviewed, read at the scan's end block, so `GET /api/market/providers` can order Providers by Reputation. A Review is public and its author is "the Customer of Job #n". Job deadlines add the Escrow's windows, which the indexer reads once from the contract, to the event times.
+
 **x402.** `pay_x402` requests a URL. On a 402 it settles the first `exact` requirement with a USDC transfer through `sign-and-send`, then retries with `X-PAYMENT` naming that transaction. The demo API at `/api/x402/demo/<topic>` checks the transfer on chain and accepts each payment once.
 
 ## API
@@ -110,18 +112,26 @@ cd mcp && npm run typecheck && npm test
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
 | `POST /api/mcp/sign-and-send` | agent | `{ type: transfer \| x402, to, amountUsdc }` → `{ txHash }` |
 | `POST /api/mcp/pay-ens` | agent | `{ ensName, amountUsdc }` → `{ txHash }` |
-| `GET /api/market/services` | — | Live Services. Query: `q`, `tag`, `provider`, `sort` (`newest`, `price_asc`, `price_desc`), `limit`, `offset` |
+| `GET /api/market/services` | — | Live Services of bound Members. Query: `q`, `tag`, `provider`, `sort` (`newest`, `price_asc`, `price_desc`), `limit`, `offset` |
 | `GET /api/market/services/:id` | — | One Service, paused or not |
-| `POST /api/market/services` | agent or console | `{ title, description, price, deliveryHours, briefInstructions, tags, provider? }` → the Service. `price` is in token base units, `tags` has up to 3 of the fixed list, `provider` is a Member name the caller holds |
+| `POST /api/market/services` | agent or console | `{ title, description, price, deliveryHours, briefInstructions, tags, provider? }` → the Service. `price` is in token base units, `tags` has up to 3 of the fixed list, `provider` is a Member name the caller holds. The name is bound on `MemberRegistry` when it is not, so the response carries `bound` and `bindTx`, or `bindError` and a hidden Service |
 | `PATCH /api/market/services/:id` | agent or console | Edit any of those fields, or set `paused`. Only the Member name that owns the Service |
-| `GET /api/market/services/mine` | agent or console | The caller's own Services, paused ones included |
+| `GET /api/market/services/mine` | agent or console | The caller's own Services, paused ones included, and `bound` per Member name |
+| `POST /api/market/members/bind` | agent or console | `{ name?, address? }` → `{ name, address, txHash }`. Binds a Member name the caller holds to its ENS address on Hedera, or rebinds it after its `addr` changed. `address` is refused unless the name resolves to it; `txHash` is null when the registry already holds it |
+| `GET /api/market/members/:name` | — | `{ name, address }`: the address bound on `MemberRegistry`, null while unbound |
 | `POST /api/market/documents` | author's signature | `{ hash, kind, jobId, customer, provider, inboxes, envelopes, signature }` → the sealed document. `signature` is the author's acting key signing `Store MIST market document <hash>` |
 | `GET /api/market/documents/:hash`, `GET /api/market/documents?job=<id>&customer=<address>&provider=<address>` | — | One sealed document, or a Job's documents after its brief that name the Customer and Provider the Escrow records |
 | `POST /api/market/documents/:hash/reveal` | — | `{ opening }`: reveal a document to the Committee. The opening must hash to `hash` |
+| `GET /api/market/providers` | — | Providers with closed Jobs, best Reputation first, as `{ namehash, providerName, reputation }`. Query: `limit`, `offset` |
+| `GET /api/market/providers/:name` | — | A Provider's `{ name, namehash, account, reputation, reviews }`, with `account` and `reputation` read from chain. `:name` is a Member name, a label under `ENS_PARENT_NAME`, or the namehash. `reputation` is `{ jobsCompleted, reviewCount, scoreSum, averageScore, disputesLost }`; `reviews` come newest first (`limit`, `offset`) as `{ jobId, score, note, author, reviewedAt, txHash }` |
+| `GET /api/market/jobs` | — | Jobs newest first. Query: `provider` (Member name, label or namehash), `customer` (a one-time Customer key), `status` (comma-separated: `Funded`, `Accepted`, `Declined`, `Refunded`, `Delivered`, `Released`, `Disputed`, `Ruled`), `limit`, `offset`. A Job carries its hashes, deadlines, payout, Ruling reason and Review |
+| `GET /api/market/jobs/:id` | — | One Job |
 | `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
 Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet. Marketplace routes act under a Member name: an agent holds its own ENS name, and the console holds the ENS names of the agents its owner runs.
+
+**Member binding.** `MemberService` (`web/lib/server/services/members.ts`) writes `MemberRegistry.bind(namehash, address)` on Hedera with the ENS operator key, only for a registered Member name whose ENS `addr` on Sepolia is the address being bound. Creating an Agent binds its name to its EOA, and listing a Service binds or rebinds the Provider's name; a name that does not resolve to the address is refused before any transaction, and an already-matching binding sends none. Rebinding applies to new Jobs only. Services of unbound Members stay out of `GET /api/market/services`. Binding needs `MARKET_REGISTRY_ADDRESS` and ENS on.
 
 ## Deploying to Hedera testnet and Sepolia
 
