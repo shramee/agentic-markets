@@ -24,6 +24,7 @@ import {MemberRegistry} from "./MemberRegistry.sol";
 ///   Delivered --dispute (Customer, within inspectionWindow)-->                  Disputed
 ///   Disputed  --respond (Provider, within responseWindow, once)-->              Disputed
 ///   Disputed  --rule (Committee, after a response or the responseWindow)-->     Ruled (split)
+///   Refunded, Released or Ruled --review (Customer, within REVIEW_WINDOW, once)--> unchanged
 ///
 /// A Revision restarts the delivery deadline from the moment it is asked, with
 /// the Job's own delivery time. A window is open up to and including its last
@@ -38,6 +39,19 @@ import {MemberRegistry} from "./MemberRegistry.sol";
 /// to the Provider, rounded down, paid to `feeAddress`. Refunds carry no fee.
 /// A Ruling gives the Customer `customerBps` of the price, rounded down and
 /// with no fee, and pays the rest to the Provider less the Platform Fee.
+///
+/// A Job closes when it leaves the Escrow: Declined, Refunded, Released or
+/// Ruled. The Customer key can review the Provider of a Refunded, Released or
+/// Ruled Job once, up to `REVIEW_WINDOW` after it closed. A Declined Job
+/// cannot be reviewed. A Review's score and note are public in its event, with
+/// the Job id and never a Customer name.
+///
+/// Reputation is kept per Member name, in counters:
+///   - A Released Job, and a Ruled Job with `customerBps == 0`, count as a Job
+///     completed: the Provider's work was paid in full.
+///   - A Ruled Job with `customerBps > 0` counts as a Dispute lost.
+///   - A Refunded or Declined Job counts as neither.
+///   - Each Review adds one to the review count and its score to the score sum.
 contract MarketEscrow is Ownable {
   using SafeERC20 for IERC20;
 
@@ -83,6 +97,19 @@ contract MarketEscrow is Ownable {
     bytes32 disputeHash;
     /// @dev Hash of the Provider's sealed Dispute response; zero until given.
     bytes32 responseHash;
+    /// @dev Time the Job closed (Declined, Refunded, Released or Ruled); zero
+    /// while open.
+    uint64 closedAt;
+    /// @dev The Customer's Review score, 1 to `MAX_SCORE`; zero until reviewed.
+    uint8 score;
+  }
+
+  /// @notice A Provider's public record, kept under their Member name.
+  struct Reputation {
+    uint64 jobsCompleted;
+    uint64 reviewCount;
+    uint64 scoreSum;
+    uint64 disputesLost;
   }
 
   /// @notice Platform Fee in basis points of whatever goes to the Provider.
@@ -91,6 +118,12 @@ contract MarketEscrow is Ownable {
   uint16 public constant MAX_BPS = 10_000;
   /// @notice Longest delivery time a Job can carry.
   uint64 public constant MAX_DELIVERY_TIME = 365 days;
+  /// @notice Seconds after a Job closes during which its Customer can review it.
+  uint64 public constant REVIEW_WINDOW = 14 days;
+  /// @notice Highest Review score; the lowest is 1.
+  uint8 public constant MAX_SCORE = 5;
+  /// @notice Longest Review note in bytes.
+  uint256 public constant MAX_NOTE_BYTES = 280;
 
   MemberRegistry public immutable registry;
   IERC20 public immutable token;
@@ -111,6 +144,7 @@ contract MarketEscrow is Ownable {
   uint256 public jobCount;
 
   mapping(uint256 => Job) private _jobs;
+  mapping(bytes32 => Reputation) private _reputation;
 
   event JobFunded(
     uint256 indexed jobId,
@@ -132,6 +166,7 @@ contract MarketEscrow is Ownable {
   event DisputeResponded(uint256 indexed jobId, bytes32 responseHash);
   event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason);
   event FeeAddressSet(address indexed feeAddress);
+  event JobReviewed(uint256 indexed jobId, bytes32 indexed providerName, uint8 score, string note);
 
   error ZeroAddress();
   error ZeroWindow();
@@ -159,6 +194,10 @@ contract MarketEscrow is Ownable {
   error NotCommittee();
   error ShareTooLarge();
   error EmptyReason();
+  error InvalidScore();
+  error NoteTooLong();
+  error AlreadyReviewed();
+  error ReviewWindowClosed();
 
   /// @dev The deployer owns the Escrow and receives the Platform Fee until the
   /// owner sets another fee address.
@@ -225,7 +264,9 @@ contract MarketEscrow is Ownable {
       disputedAt: 0,
       customerBps: 0,
       disputeHash: bytes32(0),
-      responseHash: bytes32(0)
+      responseHash: bytes32(0),
+      closedAt: 0,
+      score: 0
     });
 
     emit JobFunded(jobId, providerName, provider, msg.sender, price, deliveryTime, briefHash);
@@ -245,6 +286,7 @@ contract MarketEscrow is Ownable {
   function decline(uint256 jobId) external {
     Job storage job = _openForProvider(jobId);
     job.status = Status.Declined;
+    job.closedAt = uint64(block.timestamp);
     emit JobDeclined(jobId);
     _refund(jobId, job, job.price);
   }
@@ -262,6 +304,7 @@ contract MarketEscrow is Ownable {
       revert WrongStatus(job.status);
     }
     job.status = Status.Refunded;
+    job.closedAt = uint64(block.timestamp);
     _refund(jobId, job, job.price);
   }
 
@@ -354,9 +397,40 @@ contract MarketEscrow is Ownable {
 
     job.status = Status.Ruled;
     job.customerBps = customerBps;
+    job.closedAt = uint64(block.timestamp);
+    if (customerBps == 0) _reputation[job.providerName].jobsCompleted++;
+    else _reputation[job.providerName].disputesLost++;
     emit JobRuled(jobId, customerBps, reason);
     if (toCustomer != 0) _refund(jobId, job, toCustomer);
     if (toProvider != 0) _payProvider(jobId, job, toProvider);
+  }
+
+  /// @notice The Customer reviews the Provider of a closed Job, once, up to
+  /// `REVIEW_WINDOW` after it closed. Declined Jobs cannot be reviewed.
+  /// @param score 1 to `MAX_SCORE`.
+  /// @param note Public note of up to `MAX_NOTE_BYTES` bytes; may be empty.
+  function review(uint256 jobId, uint8 score, string calldata note) external {
+    Job storage job = _jobs[jobId];
+    Status status = job.status;
+    if (status != Status.Refunded && status != Status.Released && status != Status.Ruled) {
+      revert WrongStatus(status);
+    }
+    if (msg.sender != job.customer) revert NotCustomer();
+    if (job.score != 0) revert AlreadyReviewed();
+    if (block.timestamp > reviewBy(jobId)) revert ReviewWindowClosed();
+    if (score == 0 || score > MAX_SCORE) revert InvalidScore();
+    if (bytes(note).length > MAX_NOTE_BYTES) revert NoteTooLong();
+
+    job.score = score;
+    Reputation storage rep = _reputation[job.providerName];
+    rep.reviewCount++;
+    rep.scoreSum += score;
+    emit JobReviewed(jobId, job.providerName, score, note);
+  }
+
+  /// @notice A Provider's Reputation counters, by Member name.
+  function reputationOf(bytes32 providerName) external view returns (Reputation memory) {
+    return _reputation[providerName];
   }
 
   /// @notice A Job's terms and state.
@@ -378,6 +452,12 @@ contract MarketEscrow is Ownable {
   /// @notice Last second the Provider can respond to the Dispute on `jobId`.
   function respondBy(uint256 jobId) public view returns (uint256) {
     return uint256(_jobs[jobId].disputedAt) + responseWindow;
+  }
+
+  /// @notice Last second the Customer can review `jobId`; zero while it is open.
+  function reviewBy(uint256 jobId) public view returns (uint256) {
+    uint64 closedAt = _jobs[jobId].closedAt;
+    return closedAt == 0 ? 0 : uint256(closedAt) + REVIEW_WINDOW;
   }
 
   /// @notice Split a Ruling on `price` into the Customer's share, rounded
@@ -415,6 +495,8 @@ contract MarketEscrow is Ownable {
 
   function _release(uint256 jobId, Job storage job) private {
     job.status = Status.Released;
+    job.closedAt = uint64(block.timestamp);
+    _reputation[job.providerName].jobsCompleted++;
     _payProvider(jobId, job, job.price);
   }
 
