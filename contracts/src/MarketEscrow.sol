@@ -24,7 +24,7 @@ import {MemberRegistry} from "./MemberRegistry.sol";
 ///   Delivered --dispute (Customer, within inspectionWindow)-->                  Disputed
 ///   Disputed  --respond (Provider, within responseWindow, once)-->              Disputed
 ///   Disputed  --rule (Committee, after a response or the responseWindow)-->     Ruled (split)
-///   Refunded, Released or Ruled --review (Customer, within REVIEW_WINDOW, once)--> unchanged
+///   Released or Ruled --review (Customer, within REVIEW_WINDOW, once)-->        unchanged
 ///
 /// A Revision restarts the delivery deadline from the moment it is asked, with
 /// the Job's own delivery time. A window is open up to and including its last
@@ -41,10 +41,11 @@ import {MemberRegistry} from "./MemberRegistry.sol";
 /// with no fee, and pays the rest to the Provider less the Platform Fee.
 ///
 /// A Job closes when it leaves the Escrow: Declined, Refunded, Released or
-/// Ruled. The Customer key can review the Provider of a Refunded, Released or
-/// Ruled Job once, up to `REVIEW_WINDOW` after it closed. A Declined Job
-/// cannot be reviewed. A Review's score and note are public in its event, with
-/// the Job id and never a Customer name.
+/// Ruled. The Customer key can review the Provider of a Released or Ruled Job
+/// once, up to `REVIEW_WINDOW` after it closed. Declined and Refunded Jobs
+/// cannot be reviewed: a refund carries no Platform Fee, so a Review of one
+/// would cost nothing to farm. A Review's score and note are public in its
+/// event, with the Job id and never a Customer name.
 ///
 /// Reputation is kept per Member name, in counters:
 ///   - A Released Job, and a Ruled Job with `customerBps == 0`, count as a Job
@@ -405,16 +406,14 @@ contract MarketEscrow is Ownable {
     if (toProvider != 0) _payProvider(jobId, job, toProvider);
   }
 
-  /// @notice The Customer reviews the Provider of a closed Job, once, up to
-  /// `REVIEW_WINDOW` after it closed. Declined Jobs cannot be reviewed.
+  /// @notice The Customer reviews the Provider of a Released or Ruled Job, once, up to
+  /// `REVIEW_WINDOW` after it closed. Declined and Refunded Jobs cannot.
   /// @param score 1 to `MAX_SCORE`.
   /// @param note Public note of up to `MAX_NOTE_BYTES` bytes; may be empty.
   function review(uint256 jobId, uint8 score, string calldata note) external {
     Job storage job = _jobs[jobId];
     Status status = job.status;
-    if (status != Status.Refunded && status != Status.Released && status != Status.Ruled) {
-      revert WrongStatus(status);
-    }
+    if (status != Status.Released && status != Status.Ruled) revert WrongStatus(status);
     if (msg.sender != job.customer) revert NotCustomer();
     if (job.score != 0) revert AlreadyReviewed();
     if (block.timestamp > reviewBy(jobId)) revert ReviewWindowClosed();

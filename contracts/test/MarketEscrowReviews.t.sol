@@ -37,18 +37,20 @@ contract MarketEscrowReviewsTest is Test {
   bytes32 providerName = keccak256("provider.agent.mistcash.eth");
   bytes32 otherName = keccak256("other.agent.mistcash.eth");
 
-  /// Every way a Job can close and be reviewed.
+  /// Every way a Job can close after funding and acceptance or silence. The
+  /// first `REVIEWABLE` paths take a Review; the Refunded paths do not.
   enum Close {
     Released,
     ReleasedOnSilence,
-    RefundedOnSilence,
-    RefundedMissedDeadline,
     RuledForProvider,
     RuledSplit,
-    RuledForCustomer
+    RuledForCustomer,
+    RefundedOnSilence,
+    RefundedMissedDeadline
   }
 
   uint256 constant CLOSES = 7;
+  uint256 constant REVIEWABLE = 5;
 
   function setUp() public {
     vm.warp(1_700_000_000);
@@ -306,8 +308,8 @@ contract MarketEscrowReviewsTest is Test {
     _assertRep(providerName, 1, 1, 5, 0);
   }
 
-  function test_everyClosingPathTakesAReview() public {
-    for (uint256 i; i < CLOSES; i++) {
+  function test_everyReviewablePathTakesAReview() public {
+    for (uint256 i; i < REVIEWABLE; i++) {
       (bytes32 name, address acting) = _freshProvider("review", i);
       uint256 jobId = _close(name, acting, Close(i));
       uint8 score = uint8(1 + i % 5);
@@ -467,8 +469,8 @@ contract MarketEscrowReviewsTest is Test {
 
   // ------------------------------------------------------------ one per Job
 
-  function test_reviewRevertsTwiceOnEveryClosingPath() public {
-    for (uint256 i; i < CLOSES; i++) {
+  function test_reviewRevertsTwiceOnEveryReviewablePath() public {
+    for (uint256 i; i < REVIEWABLE; i++) {
       (bytes32 name, address acting) = _freshProvider("twice", i);
       uint256 jobId = _close(name, acting, Close(i));
       _review(jobId, 4, NOTE);
@@ -508,8 +510,8 @@ contract MarketEscrowReviewsTest is Test {
 
   // ------------------------------------------------- 14 day window, every path
 
-  function test_reviewAtTheWindowEdgeOnEveryClosingPath() public {
-    for (uint256 i; i < CLOSES; i++) {
+  function test_reviewAtTheWindowEdgeOnEveryReviewablePath() public {
+    for (uint256 i; i < REVIEWABLE; i++) {
       (bytes32 name, address acting) = _freshProvider("edge", i);
       uint256 jobId = _close(name, acting, Close(i));
       vm.warp(block.timestamp + REVIEW_WINDOW);
@@ -519,8 +521,8 @@ contract MarketEscrowReviewsTest is Test {
     }
   }
 
-  function test_reviewRevertsOneSecondPastTheWindowOnEveryClosingPath() public {
-    for (uint256 i; i < CLOSES; i++) {
+  function test_reviewRevertsOneSecondPastTheWindowOnEveryReviewablePath() public {
+    for (uint256 i; i < REVIEWABLE; i++) {
       (bytes32 name, address acting) = _freshProvider("late", i);
       uint256 jobId = _close(name, acting, Close(i));
       vm.warp(block.timestamp + REVIEW_WINDOW + 1);
@@ -535,7 +537,7 @@ contract MarketEscrowReviewsTest is Test {
   }
 
   function test_reviewIsOpenRightAfterTheJobCloses() public {
-    uint256 jobId = _close(providerName, provider, Close.RefundedOnSilence);
+    uint256 jobId = _close(providerName, provider, Close.Released);
     _review(jobId, 1, NOTE);
   }
 
@@ -556,16 +558,6 @@ contract MarketEscrowReviewsTest is Test {
     _review(jobId, 4, NOTE);
   }
 
-  function test_windowCountsFromWhenASilentRefundIsReclaimed() public {
-    uint256 jobId = _fundFor(providerName);
-    vm.warp(block.timestamp + 40 days);
-    vm.prank(customer);
-    escrow.reclaim(jobId);
-    vm.warp(block.timestamp + REVIEW_WINDOW + 1);
-    vm.prank(customer);
-    vm.expectRevert(MarketEscrow.ReviewWindowClosed.selector);
-    escrow.review(jobId, 4, NOTE);
-  }
 
   function test_windowCountsFromTheRulingNotTheDispute() public {
     uint256 jobId = _disputed(providerName, provider);
@@ -578,9 +570,9 @@ contract MarketEscrowReviewsTest is Test {
 
   // ----------------------------------------------------------------- access
 
-  function test_reviewRevertsForNonCustomersOnEveryClosingPath() public {
+  function test_reviewRevertsForNonCustomersOnEveryReviewablePath() public {
     address[4] memory others = [provider, stranger, committee, platform];
-    for (uint256 i; i < CLOSES; i++) {
+    for (uint256 i; i < REVIEWABLE; i++) {
       (bytes32 name, address acting) = _freshProvider("access", i);
       uint256 jobId = _close(name, acting, Close(i));
       for (uint256 j; j < others.length; j++) {
@@ -616,6 +608,44 @@ contract MarketEscrowReviewsTest is Test {
     vm.prank(customer);
     _expectWrongStatus(MarketEscrow.Status.None);
     escrow.review(99, 5, NOTE);
+  }
+
+  /// A Provider cannot farm Reviews by funding their own name from a second
+  /// key and taking the full refund: Refunded Jobs take no Review.
+  function test_reviewRevertsOnARefundedJobOnEveryRefundPath() public {
+    for (uint256 i = REVIEWABLE; i < CLOSES; i++) {
+      (bytes32 name, address acting) = _freshProvider("refunded", i);
+      uint256 jobId = _close(name, acting, Close(i));
+      assertEq(uint8(escrow.getJob(jobId).status), uint8(MarketEscrow.Status.Refunded));
+      vm.prank(customer);
+      _expectWrongStatus(MarketEscrow.Status.Refunded);
+      escrow.review(jobId, 5, NOTE);
+      _assertRep(name, 0, 0, 0, 0);
+      assertEq(escrow.getJob(jobId).score, 0);
+    }
+  }
+
+  function test_reviewRevertsOnARefundedJobAtTheWindowEdge() public {
+    for (uint256 i = REVIEWABLE; i < CLOSES; i++) {
+      (bytes32 name, address acting) = _freshProvider("refundedEdge", i);
+      uint256 jobId = _close(name, acting, Close(i));
+      vm.warp(block.timestamp + REVIEW_WINDOW);
+      assertEq(block.timestamp, escrow.reviewBy(jobId));
+      vm.prank(customer);
+      _expectWrongStatus(MarketEscrow.Status.Refunded);
+      escrow.review(jobId, 5, NOTE);
+    }
+  }
+
+  function test_reviewRevertsOnARefundedJobOneSecondPastTheWindow() public {
+    for (uint256 i = REVIEWABLE; i < CLOSES; i++) {
+      (bytes32 name, address acting) = _freshProvider("refundedLate", i);
+      uint256 jobId = _close(name, acting, Close(i));
+      vm.warp(block.timestamp + REVIEW_WINDOW + 1);
+      vm.prank(customer);
+      _expectWrongStatus(MarketEscrow.Status.Refunded);
+      escrow.review(jobId, 5, NOTE);
+    }
   }
 
   function test_reviewRevertsOnADeclinedJob() public {
