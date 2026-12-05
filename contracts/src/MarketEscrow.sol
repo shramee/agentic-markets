@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {MemberRegistry} from "./MemberRegistry.sol";
 
 /// @title MarketEscrow
@@ -12,15 +13,23 @@ import {MemberRegistry} from "./MemberRegistry.sol";
 /// address is read from `MemberRegistry` at that moment and copied into the
 /// Job, so a later rebinding of the name applies to new Jobs only.
 ///
-///   Funded   --accept (Provider, within acceptWindow)-->      Accepted
-///   Funded   --decline (Provider, within acceptWindow)-->     Declined  (full refund)
-///   Funded   --reclaim (Customer, after acceptWindow)-->      Refunded  (full refund)
-///   Accepted --reclaim (Customer, after the delivery deadline)--> Refunded (full refund)
+///   Funded    --accept (Provider, within acceptWindow)-->           Accepted
+///   Funded    --decline (Provider, within acceptWindow)-->          Declined (full refund)
+///   Funded    --reclaim (Customer, after acceptWindow)-->           Refunded (full refund)
+///   Accepted  --deliver (Provider, by the delivery deadline)-->     Delivered
+///   Accepted  --reclaim (Customer, after the delivery deadline)-->  Refunded (full refund)
+///   Delivered --acceptDelivery (Customer, within reviewWindow)-->   Released
+///   Delivered --requestRevision (Customer, within reviewWindow, once)--> Accepted
+///   Delivered --release (anyone, after reviewWindow)-->             Released
 ///
-/// A window is open up to and including its last second: the Provider can
-/// accept at `fundedAt + acceptWindow`, and the Customer can reclaim from one
-/// second later. Refunds carry no fee.
-contract MarketEscrow {
+/// A Revision restarts the delivery deadline from the moment it is asked, with
+/// the Job's own delivery time. A window is open up to and including its last
+/// second: the Provider can accept at `fundedAt + acceptWindow`, and the
+/// Customer can reclaim from one second later.
+///
+/// Release pays the Provider the price less the Platform Fee: 25% of what goes
+/// to the Provider, rounded down, paid to `feeAddress`. Refunds carry no fee.
+contract MarketEscrow is Ownable {
   using SafeERC20 for IERC20;
 
   enum Status {
@@ -28,7 +37,9 @@ contract MarketEscrow {
     Funded,
     Accepted,
     Declined,
-    Refunded
+    Refunded,
+    Delivered,
+    Released
   }
 
   struct Job {
@@ -36,19 +47,37 @@ contract MarketEscrow {
     uint64 fundedAt;
     Status status;
     address provider;
-    /// @dev Set when the Provider accepts; zero before.
+    /// @dev Set when the Provider accepts and again on a Revision; zero before.
     uint64 deliverBy;
     /// @dev Seconds the Provider has to deliver, counted from acceptance.
     uint64 deliveryTime;
     uint256 price;
     bytes32 providerName;
     bytes32 briefHash;
+    /// @dev Time of the latest Delivery; zero before the first.
+    uint64 deliveredAt;
+    /// @dev Whether the Customer has used the Job's one Revision.
+    bool revised;
+    /// @dev Hash of the latest sealed Delivery.
+    bytes32 deliveryHash;
+    /// @dev Hash of the sealed Revision note; zero until a Revision is asked.
+    bytes32 revisionHash;
   }
+
+  /// @notice Platform Fee in basis points of whatever goes to the Provider.
+  uint256 public constant FEE_BPS = 2_500;
+  /// @notice Longest delivery time a Job can carry.
+  uint64 public constant MAX_DELIVERY_TIME = 365 days;
 
   MemberRegistry public immutable registry;
   IERC20 public immutable token;
   /// @notice Seconds the Provider has to accept or decline a funded Job.
   uint64 public immutable acceptWindow;
+  /// @notice Seconds the Customer has to accept, revise or dispute a Delivery.
+  uint64 public immutable reviewWindow;
+
+  /// @notice Receives the Platform Fee. Set by the owner.
+  address public feeAddress;
 
   /// @notice Number of Jobs funded. Job ids run from 1 to `jobCount`.
   uint256 public jobCount;
@@ -67,30 +96,56 @@ contract MarketEscrow {
   event JobAccepted(uint256 indexed jobId, uint64 deliverBy);
   event JobDeclined(uint256 indexed jobId);
   event JobRefunded(uint256 indexed jobId, address indexed customer, uint256 amount);
+  event JobDelivered(uint256 indexed jobId, bytes32 deliveryHash);
+  event DeliveryAccepted(uint256 indexed jobId);
+  event RevisionRequested(uint256 indexed jobId, bytes32 revisionHash, uint64 deliverBy);
+  event JobReleased(uint256 indexed jobId, address indexed provider, uint256 amount, uint256 fee);
+  event FeeAddressSet(address indexed feeAddress);
 
   error ZeroAddress();
   error ZeroWindow();
   error ProviderUnbound(bytes32 providerName);
   error ZeroPrice();
   error ZeroDeliveryTime();
+  error DeliveryTimeTooLong();
   error NotProvider();
   error NotCustomer();
   error WrongStatus(Status status);
   error AcceptWindowClosed();
   error NotReclaimable();
+  error ZeroDeliveryHash();
+  error DeliveryDeadlinePassed();
+  error ReviewWindowClosed();
+  error ReviewWindowOpen();
+  error RevisionUsed();
 
-  constructor(MemberRegistry registry_, IERC20 token_, uint64 acceptWindow_) {
+  /// @dev The deployer owns the Escrow and receives the Platform Fee until the
+  /// owner sets another fee address.
+  constructor(MemberRegistry registry_, IERC20 token_, uint64 acceptWindow_, uint64 reviewWindow_)
+    Ownable(msg.sender)
+  {
     if (address(registry_) == address(0) || address(token_) == address(0)) revert ZeroAddress();
-    if (acceptWindow_ == 0) revert ZeroWindow();
+    if (acceptWindow_ == 0 || reviewWindow_ == 0) revert ZeroWindow();
     registry = registry_;
     token = token_;
     acceptWindow = acceptWindow_;
+    reviewWindow = reviewWindow_;
+    feeAddress = msg.sender;
+    emit FeeAddressSet(msg.sender);
+  }
+
+  /// @notice Set the address that receives the Platform Fee.
+  function setFeeAddress(address newFeeAddress) external onlyOwner {
+    if (newFeeAddress == address(0)) revert ZeroAddress();
+    feeAddress = newFeeAddress;
+    emit FeeAddressSet(newFeeAddress);
   }
 
   /// @notice Fund a Job: pull `price` from the caller, the Customer key, and
   /// copy the Service's terms. The caller approves this contract first.
   /// @param providerName The Provider's Member name (ENS namehash).
-  /// @param deliveryTime Seconds the Provider has to deliver once they accept.
+  /// @param deliveryTime Seconds the Provider has to deliver once they accept,
+  /// up to `MAX_DELIVERY_TIME`.
   /// @param briefHash Hash of the sealed brief stored off chain.
   function fund(bytes32 providerName, uint256 price, uint64 deliveryTime, bytes32 briefHash)
     external
@@ -100,6 +155,7 @@ contract MarketEscrow {
     if (provider == address(0)) revert ProviderUnbound(providerName);
     if (price == 0) revert ZeroPrice();
     if (deliveryTime == 0) revert ZeroDeliveryTime();
+    if (deliveryTime > MAX_DELIVERY_TIME) revert DeliveryTimeTooLong();
 
     jobId = ++jobCount;
     _jobs[jobId] = Job({
@@ -111,7 +167,11 @@ contract MarketEscrow {
       deliveryTime: deliveryTime,
       price: price,
       providerName: providerName,
-      briefHash: briefHash
+      briefHash: briefHash,
+      deliveredAt: 0,
+      revised: false,
+      deliveryHash: bytes32(0),
+      revisionHash: bytes32(0)
     });
 
     emit JobFunded(jobId, providerName, provider, msg.sender, price, deliveryTime, briefHash);
@@ -151,6 +211,51 @@ contract MarketEscrow {
     _refund(jobId, job);
   }
 
+  /// @notice The Provider submits a Delivery by the delivery deadline, which
+  /// opens the Customer's review window.
+  /// @param deliveryHash Hash of the sealed Delivery stored off chain.
+  function deliver(uint256 jobId, bytes32 deliveryHash) external {
+    Job storage job = _jobs[jobId];
+    if (job.status != Status.Accepted) revert WrongStatus(job.status);
+    if (msg.sender != job.provider) revert NotProvider();
+    if (block.timestamp > job.deliverBy) revert DeliveryDeadlinePassed();
+    if (deliveryHash == bytes32(0)) revert ZeroDeliveryHash();
+    job.status = Status.Delivered;
+    job.deliveredAt = uint64(block.timestamp);
+    job.deliveryHash = deliveryHash;
+    emit JobDelivered(jobId, deliveryHash);
+  }
+
+  /// @notice The Customer accepts the Delivery, which releases the Job.
+  function acceptDelivery(uint256 jobId) external {
+    Job storage job = _inReview(jobId);
+    emit DeliveryAccepted(jobId);
+    _release(jobId, job);
+  }
+
+  /// @notice The Customer asks for the Job's one Revision. The Provider gets
+  /// the Job's delivery time again, counted from now, to deliver anew.
+  /// @param revisionHash Hash of the sealed Revision note stored off chain.
+  function requestRevision(uint256 jobId, bytes32 revisionHash) external {
+    Job storage job = _inReview(jobId);
+    if (job.revised) revert RevisionUsed();
+    uint64 deliverBy = uint64(block.timestamp) + job.deliveryTime;
+    job.status = Status.Accepted;
+    job.revised = true;
+    job.revisionHash = revisionHash;
+    job.deliverBy = deliverBy;
+    emit RevisionRequested(jobId, revisionHash, deliverBy);
+  }
+
+  /// @notice Release a Delivery once the Customer has let its review window
+  /// pass. Anyone can call it.
+  function release(uint256 jobId) external {
+    Job storage job = _jobs[jobId];
+    if (job.status != Status.Delivered) revert WrongStatus(job.status);
+    if (block.timestamp <= reviewBy(jobId)) revert ReviewWindowOpen();
+    _release(jobId, job);
+  }
+
   /// @notice A Job's terms and state.
   function getJob(uint256 jobId) external view returns (Job memory) {
     return _jobs[jobId];
@@ -161,11 +266,44 @@ contract MarketEscrow {
     return uint256(_jobs[jobId].fundedAt) + acceptWindow;
   }
 
+  /// @notice Last second the Customer can accept, revise or dispute the latest
+  /// Delivery of `jobId`.
+  function reviewBy(uint256 jobId) public view returns (uint256) {
+    return uint256(_jobs[jobId].deliveredAt) + reviewWindow;
+  }
+
+  /// @notice Split `amount` bound for a Provider into what the Provider
+  /// receives and the Platform Fee. The fee rounds down.
+  function feeSplit(uint256 amount) public pure returns (uint256 toProvider, uint256 fee) {
+    fee = amount * FEE_BPS / 10_000;
+    toProvider = amount - fee;
+  }
+
   function _openForProvider(uint256 jobId) private view returns (Job storage job) {
     job = _jobs[jobId];
     if (job.status != Status.Funded) revert WrongStatus(job.status);
     if (msg.sender != job.provider) revert NotProvider();
     if (block.timestamp > acceptBy(jobId)) revert AcceptWindowClosed();
+  }
+
+  function _inReview(uint256 jobId) private view returns (Job storage job) {
+    job = _jobs[jobId];
+    if (job.status != Status.Delivered) revert WrongStatus(job.status);
+    if (msg.sender != job.customer) revert NotCustomer();
+    if (block.timestamp > reviewBy(jobId)) revert ReviewWindowClosed();
+  }
+
+  function _release(uint256 jobId, Job storage job) private {
+    job.status = Status.Released;
+    _payProvider(jobId, job, job.price);
+  }
+
+  /// @dev Pays `amount` of a Job to its Provider, less the Platform Fee.
+  function _payProvider(uint256 jobId, Job storage job, uint256 amount) private {
+    (uint256 toProvider, uint256 fee) = feeSplit(amount);
+    emit JobReleased(jobId, job.provider, toProvider, fee);
+    token.safeTransfer(job.provider, toProvider);
+    if (fee != 0) token.safeTransfer(feeAddress, fee);
   }
 
   function _refund(uint256 jobId, Job storage job) private {
