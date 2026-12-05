@@ -1,11 +1,13 @@
 // MistTreasuryService: the user's private treasury. Notes, proofs and the
-// MIST secret stay in this browser; the server only relays the proofs. Each
-// spend pays its relay out of itself: it withdraws the quote's `maxIn` to the
-// RelayRouter, which swaps it on Uniswap for the relayer's fee.
+// MIST secret stay in this browser; the server only relays the proofs. A
+// withdrawal pays its relay out of itself through the RelayRouter, which sells
+// the quote's `swapToFeeAmount` on Uniswap for the relayer's fee
+// (docs/relay-middleware.md). A private send pays with a fee withdrawal first.
 import { bytesToHex, getAddress, hexToBytes, isAddress, type Hex } from 'viem';
 import { rand, type ManagerApproval, type MistClient } from '@mistcash/sdk';
 import { ownerName, seal, type Envelope, type MistReceive, type NoteOpening } from '@/lib/shared/receive';
-import { orderOf, type RelayQuote } from '@/lib/shared/relay';
+import { termsOf, type RelayQuote } from '@/lib/shared/relay';
+import { payNextSendWith } from './chain';
 
 export const ME = 'me (MIST)';
 
@@ -57,20 +59,20 @@ export class MistTreasuryService {
   /**
    * One ZK spend from the treasury to any address, submitted by the relayer:
    * the chain sees the Chamber paying `to`, not which deposit or whose. `to`
-   * gets `amount`, the quote's gas, and whatever of `maxIn` the swap leaves.
+   * gets `amount`, plus the gas the swap buys beyond the relayer's fee.
    */
   async withdraw(to: Hex, amount: bigint, quote: RelayQuote): Promise<Hex> {
     if (!isAddress(to)) throw new Error(`Not an address: ${to}`);
-    const order = orderOf(quote);
-    if (order.recipient.toLowerCase() !== to.toLowerCase()) throw new Error('That quote pays another address.');
-    if (amount < 0n || amount + order.gas === 0n) throw new Error('Enter an amount above zero.');
-    if (amount + order.maxIn > this.getShieldedBalance()) throw new Error('That and the relay fee are more than your shielded balance.');
+    const t = termsOf(quote);
+    if (t.finalRecipient.toLowerCase() !== to.toLowerCase()) throw new Error('That quote pays another address.');
+    if (amount < 0n || amount + BigInt(quote.gasIn) === 0n) throw new Error('Enter an amount above zero.');
+    if (amount + t.swapToFeeAmount > this.getShieldedBalance()) throw new Error('That and the relay fee are more than your shielded balance.');
     await this.ensureMember();
     const { receipt } = await this.client.spend({
       id: ME,
       reserve: this.reserve,
       amount: 0n,
-      withdraw: amount + order.maxIn,
+      withdraw: amount + t.swapToFeeAmount,
       withdrawTo: getAddress(quote.router),
       txPayload: BigInt(quote.payload),
     });
@@ -89,22 +91,23 @@ export class MistTreasuryService {
    */
   async payPrivately(receive: MistReceive, amount: bigint, quote: RelayQuote): Promise<{ txHash: Hex; envelope: Envelope }> {
     if (receive.reserve.toLowerCase() !== this.reserve.toLowerCase()) throw new Error('That name receives on another MIST deployment.');
-    const order = orderOf(quote);
-    if (BigInt(order.recipient) !== 0n || order.gas !== 0n) throw new Error('A private payment takes a fee-only quote.');
-    if (amount + order.maxIn > this.getShieldedBalance()) throw new Error('That and the relay fee are more than your shielded balance.');
+    if (quote.covers < 2) throw new Error('A private payment takes a private-send fee quote.');
+    const t = termsOf(quote);
+    if (amount + t.swapToFeeAmount > this.getShieldedBalance()) throw new Error('That and the relay fee are more than your shielded balance.');
     await this.ensureMember();
-    const blinding = rand();
-    // The note goes to the recipient; only the relay fee leaves MIST, to the router.
-    const { receipt } = await this.client.spend({
+    // First the fee: a withdrawal through the RelayRouter to the relayer.
+    await this.client.spend({
       id: ME,
       reserve: this.reserve,
-      amount,
-      to: ownerName(receive.owner),
-      blindingA: blinding,
-      withdraw: order.maxIn,
+      amount: 0n,
+      withdraw: t.swapToFeeAmount,
       withdrawTo: getAddress(quote.router),
       txPayload: BigInt(quote.payload),
     });
+    // Then the payment: a note owned by the recipient, which the fee paid for.
+    payNextSendWith(quote.payload);
+    const blinding = rand();
+    const { receipt } = await this.client.spend({ id: ME, reserve: this.reserve, amount, to: ownerName(receive.owner), blindingA: blinding });
     const note = this.client.notes.find((n) => n.blinding === blinding && n.kind === 'received');
     if (!note?.hash) throw new Error('The payment went through, but its note was not found in the receipt.');
     // The recipient's note is theirs to keep, not ours.

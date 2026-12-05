@@ -48,9 +48,9 @@ export function PayEns() {
     units = toUnits(amount || '0', t.decimals);
   } catch {}
 
-  // A private payment withdraws only the relay fee from MIST: the payment itself stays a note.
-  const fee = useRelayQuote(null, '0', unlocked && !!target?.mistReceive && !paid);
-  const maxIn = fee.quote ? BigInt(fee.quote.order.maxIn) : 0n;
+  // A private payment stays a note: a fee withdrawal before it pays the relayer.
+  const fee = useRelayQuote(unlocked && !!target?.mistReceive && !paid ? { privateSend: true } : null);
+  const maxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
 
   const pay = async () => {
     if (!target?.mistReceive || !fee.quote) return;

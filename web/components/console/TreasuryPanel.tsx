@@ -100,8 +100,8 @@ function Withdraw() {
   const [amount, setAmount] = useState('');
   const [done, setDone] = useState<{ hash: Hex; to: string; amount: bigint } | null>(null);
   const units = t.parse(amount) ?? 0n;
-  const fee = useRelayQuote(isAddress(to) ? (to as Hex) : undefined, '0', unlocked && units > 0n);
-  const maxIn = fee.quote ? BigInt(fee.quote.order.maxIn) : 0n;
+  const fee = useRelayQuote(unlocked && units > 0n && isAddress(to) ? { recipient: to as Hex } : null);
+  const maxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
   const problem =
     to && !isAddress(to)
       ? 'Enter a 0x address.'

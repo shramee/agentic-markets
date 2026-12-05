@@ -56,6 +56,8 @@ function read() {
       quoter: need('UNISWAP_QUOTER_ADDRESS') as Hex,
       /** Gas the relayer allows a relayed spend; Hedera charges at least 80% of it. */
       gasLimit: BigInt(opt('RELAY_GAS_LIMIT', '2000000')),
+      /** Gas the relayer allows a private send, which a fee withdrawal pays for. */
+      privateSendGasLimit: BigInt(opt('PRIVATE_SEND_GAS_LIMIT', '1200000')),
       /** The relayer's cut on top of its max gas cost. */
       cutBps: Number(opt('RELAYER_CUT_BPS', '1000')),
       slippageBps: Number(opt('SWAP_SLIPPAGE_BPS', '100')),

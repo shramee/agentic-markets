@@ -12,16 +12,27 @@ const abi = parseAbi(CORE_ABI);
 /** What the wallet is doing right now, for the task bar. */
 export type WalletStatus = { kind: 'switching' } | { kind: 'confirm' } | { kind: 'mining'; hash: Hex } | null;
 
-/** The relayer's price for one spend: `recipient` gets `gas` (native, display units); null quotes a fee-only spend. */
-export async function quoteRelay(recipient: Hex | null, gas = '0'): Promise<RelayQuote> {
-  const res = await fetch('/api/relay/quote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipient, gas }) });
+/** What to quote: a withdrawal paying `recipient` `gas` (native, display units), or a fee withdrawal for a private send. */
+export type QuoteFor = { recipient: Hex; gas?: string } | { privateSend: true };
+
+/** The relayer's terms for one relayed withdrawal. */
+export async function quoteRelay(params: QuoteFor): Promise<RelayQuote> {
+  const res = await fetch('/api/relay/quote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params) });
   const body = await res.json();
   if (!res.ok) throw new Error(body.error ?? 'The relayer gave no quote.');
   return body as RelayQuote;
 }
 
+let credit: string | undefined;
+/** The next relayed private send is paid by the fee withdrawal with this payload. */
+export function payNextSendWith(payload: string) {
+  credit = payload;
+}
+
 export async function relay(tx: { to: Hex; data: Hex }): Promise<SentTx> {
-  const res = await fetch('/api/relay', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(tx) });
+  const withCredit = { ...tx, credit };
+  credit = undefined;
+  const res = await fetch('/api/relay', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(withCredit) });
   const body = await res.json();
   if (!res.ok) throw new Error(body.error ?? 'The relayer refused the transaction.');
   const sent = body as SentTx;

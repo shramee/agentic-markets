@@ -200,8 +200,8 @@ export const AgentService = {
     await ensureMember();
     const gas = native < parseEther(e.relay.agentGas) / 2n ? e.relay.agentGas : '0';
     const quote = await quoteRelay({ recipient: account.address, gas });
-    if (BigInt(quote.order.maxIn) > amount) {
-      throw new Error(`The inbox holds ${await formatToken(amount)}; relaying it costs up to ${await formatToken(quote.order.maxIn)}.`);
+    if (BigInt(quote.terms.swapToFeeAmount) > amount) {
+      throw new Error(`The inbox holds ${await formatToken(amount)}; relaying it swaps ${await formatToken(quote.terms.swapToFeeAmount)} for the fee.`);
     }
     try {
       const { receipt } = await client.spend({

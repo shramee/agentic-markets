@@ -1,9 +1,9 @@
 // End-to-end run of the MIST flows this app uses, against the deployment in
 // .env.local (scripts/hedera.sh up) and the running app (APP_URL, default
-// http://localhost:3000), whose relayer submits every spend through the
-// RelayRouter: join, deposit, funding a fresh agent with gas, a private
-// payment, and the recipient spending it. The reserve admin key pays the test
-// accounts' starting gas.
+// http://localhost:3000), whose relayer submits withdrawals through the
+// RelayRouter (docs/relay-middleware.md): join, deposit, funding a fresh agent
+// with gas, a private payment paid for by a fee withdrawal, and the recipient
+// withdrawing it. The reserve admin key pays the test accounts' starting gas.
 //
 //   npm run e2e
 import { readFileSync } from 'node:fs';
@@ -53,11 +53,12 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 interface Quote {
   router: Hex;
   payload: string;
-  order: { recipient: Hex; relayer: Hex; fee: string; gas: string; maxIn: string };
+  terms: { swapToFeeAmount: string; relayerFee: string; finalRecipient: Hex };
   feeNative: string;
   gasNative: string;
 }
-const quote = (recipient: Hex | null, gas = '0') => post<Quote>('/api/relay/quote', { recipient, gas });
+const quote = (recipient: Hex, gas = '0') => post<Quote>('/api/relay/quote', { recipient, gas });
+let credit: string | undefined;
 
 function chainFor(account: PrivateKeyAccount): ChainAdapter {
   return {
@@ -65,7 +66,8 @@ function chainFor(account: PrivateKeyAccount): ChainAdapter {
     // Spends go to the app's relayer; joins and deposits are the account's own.
     sendTransaction: async (tx) => {
       if (tx.data.startsWith(HANDLE_ZKP)) {
-        const sent = await post<SentTx>('/api/relay', tx);
+        const sent = await post<SentTx>('/api/relay', { ...tx, credit });
+        credit = undefined;
         return { ...sent, receipt: { ...sent.receipt, gasUsed: BigInt(sent.receipt.gasUsed ?? 0) } };
       }
       return send(account, tx);
@@ -120,27 +122,30 @@ const assert = (ok: boolean, msg: string) => {
 // ── payer ────────────────────────────────────────────────────────────────
 const user = privateKeyToAccount(generatePrivateKey());
 console.log(`payer ${user.address}`);
-await send(funder, { to: user.address, data: '0x', value: parseEther('12') });
-await send(user, { to: book.token, data: encodeFunctionData({ abi: parseAbi(['function faucet(address,uint256)']), functionName: 'faucet', args: [user.address, usdc(100)] }) });
+await send(funder, { to: user.address, data: '0x', value: parseEther('7') });
+await send(user, { to: book.token, data: encodeFunctionData({ abi: parseAbi(['function faucet(address,uint256)']), functionName: 'faucet', args: [user.address, usdc(1000)] }) });
 const payer = clientFor(user, rand());
 
 console.log('join (self-submitted)');
 await join(payer);
 assert(await payer.isMember(book.reserve, ME), 'payer is a member');
 
-console.log('deposit 50');
-await payer.deposit({ reserve: book.reserve, id: ME, amount: usdc(50), blinding: rand() });
-assert(payer.total(payer.unspent(book.reserve, ME)) === usdc(50), 'shielded balance 50');
+// Plenty of test USDC, so the relay fees fit at any pool price.
+console.log('deposit 300');
+await payer.deposit({ reserve: book.reserve, id: ME, amount: usdc(300), blinding: rand() });
+assert(payer.total(payer.unspent(book.reserve, ME)) === usdc(300), 'shielded balance 300');
 
 console.log('fund a fresh agent EOA with 10 USDC and 1 native of gas');
 const agent = privateKeyToAccount(generatePrivateKey());
 const q1 = await quote(agent.address, '1');
-console.log(`   relayer fee ${q1.feeNative}, agent gas ${q1.gasNative}, up to ${fmt(BigInt(q1.order.maxIn))} USDC`);
+const swap1 = BigInt(q1.terms.swapToFeeAmount);
+console.log(`   relayer fee ${q1.feeNative}, agent gas ~${q1.gasNative}, swapping ${fmt(swap1)} USDC`);
 const relayerBefore = await pub.getBalance({ address: relayer.address });
-const w = await payer.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(10) + BigInt(q1.order.maxIn), withdrawTo: q1.router, txPayload: BigInt(q1.payload) });
+const w = await payer.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(10) + swap1, withdrawTo: q1.router, txPayload: BigInt(q1.payload) });
 const agentUsdc = await balance(agent.address);
-assert(agentUsdc >= usdc(10), `agent holds ${fmt(agentUsdc)} USDC (${w.secs.toFixed(1)}s proof)`);
-assert((await pub.getBalance({ address: agent.address })) === parseEther('1'), 'agent holds 1 native of gas');
+assert(agentUsdc === usdc(10), `agent holds exactly 10 USDC (${w.secs.toFixed(1)}s proof)`);
+const agentGas = await pub.getBalance({ address: agent.address });
+assert(agentGas >= parseEther('1'), `agent holds ${Number(agentGas) / 1e18} native of gas (at least the 1 asked for)`);
 const tx = await pub.getTransaction({ hash: w.receipt.transactionHash });
 assert(tx.from.toLowerCase() === relayer.address.toLowerCase() && tx.to?.toLowerCase() === q1.router.toLowerCase(), 'the relayer submitted the spend to the router');
 const receipt = await pub.getTransactionReceipt({ hash: w.receipt.transactionHash });
@@ -152,17 +157,22 @@ console.log('agent sends 1 USDC with its own gas');
 await send(agent, { to: book.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [funder.address, usdc(1)] }) });
 assert((await balance(agent.address)) === agentUsdc - usdc(1), 'agent transfer landed');
 
-console.log('private pay 5 to another MIST owner (fee-only relay)');
+console.log('private pay 40 to another MIST owner, paid by a fee withdrawal');
 const recipientKey = generatePrivateKey();
 const recipientSecret = rand();
 const recipientOwner = await ownerOf(ME, { secret: recipientSecret, hash2: prover.hash2 });
 const blinding = rand();
-const q2 = await quote(null);
+const q2 = await post<Quote>('/api/relay/quote', { privateSend: true });
+const swap2 = BigInt(q2.terms.swapToFeeAmount);
 const before = payer.total(payer.unspent(book.reserve, ME));
-await payer.spend({ id: ME, reserve: book.reserve, amount: usdc(5), to: toHex(BigInt(recipientOwner)), blindingA: blinding, withdraw: BigInt(q2.order.maxIn), withdrawTo: q2.router, txPayload: BigInt(q2.payload) });
+const relayerUsdc = await balance(relayer.address);
+await payer.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: swap2, withdrawTo: q2.router, txPayload: BigInt(q2.payload) });
+assert((await balance(relayer.address)) === relayerUsdc, 'the fee withdrawal swapped all it withdrew');
+credit = q2.payload;
+await payer.spend({ id: ME, reserve: book.reserve, amount: usdc(40), to: toHex(BigInt(recipientOwner)), blindingA: blinding });
 const received = payer.notes.find((n) => n.kind === 'received' && n.blinding === blinding) as Note;
-assert(!!received && received.amount === usdc(5), 'payment note appended');
-assert(payer.total(payer.unspent(book.reserve, ME)) === before - usdc(5) - BigInt(q2.order.maxIn), 'payer paid 5 plus the relay fee');
+assert(!!received && received.amount === usdc(40), 'payment note appended');
+assert(payer.total(payer.unspent(book.reserve, ME)) === before - usdc(40) - swap2, 'payer paid 40 plus the relay fee');
 
 console.log('recipient joins (its own gas) and withdraws the payment through the router');
 const recipientAccount = privateKeyToAccount(recipientKey);
@@ -172,15 +182,19 @@ await join(recipient);
 recipient.notes.push({ ...received, id: ME, kind: 'deposit' });
 const out = privateKeyToAccount(generatePrivateKey()).address;
 const q3 = await quote(out);
-await recipient.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(5), withdrawTo: q3.router, txPayload: BigInt(q3.payload) });
+await recipient.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(40), withdrawTo: q3.router, txPayload: BigInt(q3.payload) });
 const got = await balance(out);
-assert(got > 0n && got >= usdc(5) - BigInt(q3.order.maxIn), `recipient got ${fmt(got)} of 5 USDC after the relay fee`);
+assert(got === usdc(40) - BigInt(q3.terms.swapToFeeAmount), `recipient got ${fmt(got)} of 40 USDC after the relay fee`);
 
-console.log('a spend binding no quote is refused');
-const input = Array.from({ length: 14 }, (_, i) => (i === 10 ? 12345n : 0n));
-const stray = encodeFunctionData({ abi, functionName: 'handleZkp', args: [[0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], input as never, []] });
-const res = await fetch(`${APP}/api/relay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: book.chamber, data: stray }) });
-assert(res.status === 400 && /no quote/.test((await res.json()).error), 'the relayer refuses a spend binding no quote of its own');
+console.log('unpaid spends are refused');
+const stray = (input: bigint[]) => encodeFunctionData({ abi, functionName: 'handleZkp', args: [[0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], input as never, []] });
+const refusal = async (data: Hex, extra = {}) => {
+  const res = await fetch(`${APP}/api/relay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: book.chamber, data, ...extra }) });
+  return res.status === 400 ? ((await res.json()).error as string) : '';
+};
+const toRouter = Array.from({ length: 14 }, (_, i) => (i === 6 ? 1n : i === 9 ? BigInt(q1.router) : i === 10 ? 12345n : 0n));
+assert(/binds no terms/.test(await refusal(stray(toRouter))), 'a withdrawal binding no quoted terms is refused');
+assert(/private sends paid/.test(await refusal(stray(Array(14).fill(0n)), { credit: q2.payload })), 'a used credit pays for no second private send');
 
 console.log('\nall MIST flows pass');
 process.exit(0);

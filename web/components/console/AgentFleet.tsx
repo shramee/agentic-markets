@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { isAddress, type Hex } from 'viem';
-import { JOIN, SPEND, freshQuote, useMist } from '@/lib/client/MistProvider';
+import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
 import { AddressLink, TxLink } from './Links';
@@ -124,8 +124,8 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   if (!problem && gas === null) problem = `Gas looks like 2 or 0.5 ${config.nativeSymbol}.`;
   const funding = fund > 0n || Number(gas ?? 0) > 0;
   // The fee does not depend on who receives: preview it before the agent exists.
-  const fee = useRelayQuote(address ?? undefined, gas ?? '0', funding && !!treasury);
-  const maxIn = fee.quote ? BigInt(fee.quote.order.maxIn) : 0n;
+  const fee = useRelayQuote(funding && treasury && address ? { recipient: address, gas: gas ?? '0' } : null);
+  const maxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
   if (!problem && fund + maxIn > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}: not enough for this and the relay fee.`;
 
   const spawn = async () => {
@@ -138,7 +138,7 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
       setCreated(c);
       if (!funding || !treasury) return;
       step('Quoting the relay');
-      const txHash = await treasury.fundAgentWallet(c.address, fund, await quote(c.address, gas ?? '0'));
+      const txHash = await treasury.fundAgentWallet(c.address, fund, await quote({ recipient: c.address, gas: gas ?? '0' }));
       step('Logging the funding');
       await api(`/api/agents/${c.id}/fund`, { method: 'POST', body: JSON.stringify({ txHash }) });
       setFunded(txHash);
@@ -283,15 +283,15 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   } catch {}
   const topUpGas = topUp && /^\d+(\.\d+)?$/.test(topUp.gas) ? topUp.gas : null;
   const topUpWanted = topUpUnits > 0n || Number(topUpGas ?? 0) > 0;
-  const fee = useRelayQuote(agent.address, topUpGas ?? '0', !!treasury && topUpWanted);
-  const topUpMaxIn = fee.quote ? BigInt(fee.quote.order.maxIn) : 0n;
+  const fee = useRelayQuote(treasury && topUpWanted ? { recipient: agent.address, gas: topUpGas ?? '0' } : null);
+  const topUpMaxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
   // An agent low on gas gets AGENT_GAS by default.
   const gasDefault = Number(agent.balanceNative) < Number(config.agentGas) / 2 ? config.agentGas : '0';
 
   const fund = async () => {
     await runTask(`Topping up ${agent.name}`, [...JOIN, ...SPEND, 'Logging the funding'], async (step) => {
       if (!treasury || !fee.quote) throw new Error('Unlock your MIST identity first.');
-      const txHash = await treasury.fundAgentWallet(agent.address, topUpUnits, await freshQuote(fee.quote));
+      const txHash = await treasury.fundAgentWallet(agent.address, topUpUnits, fee.quote);
       step('Logging the funding');
       await api(`/api/agents/${agent.id}/fund`, { method: 'POST', body: JSON.stringify({ txHash }) });
       setTopUp(null);
