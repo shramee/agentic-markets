@@ -909,8 +909,9 @@ table.log td:last-child {
   grid-template-areas:
     'treasury fleet'
     'mcp fleet'
-    'pay fleet';
-  grid-template-rows: auto auto 1fr;
+    'pay fleet'
+    'hire hire';
+  grid-template-rows: auto auto 1fr auto;
   gap: 20px;
   align-items: start;
 }
@@ -929,6 +930,10 @@ table.log td:last-child {
 
 .mcp {
   grid-area: mcp;
+}
+
+.hire {
+  grid-area: hire;
 }
 
 .gate {
@@ -1027,7 +1032,8 @@ table.log td:last-child {
       'treasury'
       'mcp'
       'fleet'
-      'pay';
+      'pay'
+      'hire';
   }
 }
 
