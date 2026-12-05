@@ -7,7 +7,7 @@ import type { ServiceView } from './market';
 export const registryAbi = parseAbi(['function addressOf(bytes32 namehash) view returns (address)']);
 
 export const escrowAbi = parseAbi([
-  'struct Job { address customer; uint64 fundedAt; uint8 status; address provider; uint64 deliverBy; uint64 deliveryTime; uint256 price; bytes32 providerName; bytes32 briefHash; uint64 deliveredAt; bool revised; bytes32 deliveryHash; bytes32 revisionHash; uint64 disputedAt; uint16 customerBps; bytes32 disputeHash; bytes32 responseHash; uint64 closedAt; uint8 score }',
+  'struct Job { address customer; uint64 fundedAt; uint8 status; address provider; uint64 deliverBy; uint64 deliveryTime; uint256 price; bytes32 providerName; bytes32 briefHash; uint64 deliveredAt; bool revised; bytes32 deliveryHash; bytes32 revisionHash; uint64 disputedAt; uint16 customerBps; bytes32 disputeHash; bytes32 responseHash; uint64 closedAt; uint8 score; }',
   'function fund(bytes32 providerName, uint256 price, uint64 deliveryTime, bytes32 briefHash) returns (uint256 jobId)',
   'function getJob(uint256 jobId) view returns (Job)',
   'function jobCount() view returns (uint256)',
