@@ -64,6 +64,29 @@ export interface ServiceRow {
   updated_at: string;
 }
 
+export interface JobDocumentRow {
+  /** The document hash the Escrow records, lowercase hex. */
+  hash: string;
+  kind: string;
+  /** Decimal Job id; '0' for a brief. */
+  job_id: string;
+  /** Checksummed acting addresses the document names. */
+  customer: string;
+  provider: string;
+  /** Each party's X-Wing inbox public key, hex. */
+  customer_inbox: string;
+  provider_inbox: string;
+  /** JSON envelopes sealed to each party. */
+  customer_envelope: string;
+  provider_envelope: string;
+  /** The author's signature over the store message. */
+  signature: string;
+  /** JSON opening a party revealed to the Committee, or null. */
+  revealed: string | null;
+  revealed_at: string | null;
+  created_at: string;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
@@ -129,6 +152,22 @@ CREATE TABLE IF NOT EXISTS services (
 );
 CREATE INDEX IF NOT EXISTS services_provider ON services(provider, created_at);
 CREATE INDEX IF NOT EXISTS services_listing ON services(paused, created_at);
+CREATE TABLE IF NOT EXISTS job_documents (
+  hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  customer TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  customer_inbox TEXT NOT NULL,
+  provider_inbox TEXT NOT NULL,
+  customer_envelope TEXT NOT NULL,
+  provider_envelope TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  revealed TEXT,
+  revealed_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS job_documents_job ON job_documents(job_id, created_at);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
