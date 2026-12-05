@@ -44,7 +44,7 @@ export function bindPlan(
   return { action: current && isAddressEqual(current, resolved.address) ? 'keep' : 'bind', address: resolved.address };
 }
 
-const registry = () => env().memberRegistry;
+const registry = () => env().market?.registry ?? null;
 const operator = () => {
   const key = env().ens?.operatorKey;
   if (!key) throw new MarketError(404, 'ENS is not configured on this server.');
