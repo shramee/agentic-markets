@@ -149,11 +149,11 @@ function write(to: Hex, data: Hex): Promise<Hex> {
  * What registering a label for `owner` takes, given the registry's state.
  * A name already held by `owner` is a registration whose records did not
  * land: it resumes with the records alone. A reserved name has no holder to
- * match, so it never resumes.
+ * match, so it is never resumed or taken over.
  */
-export function registerPlan(owner: Hex | null, taken: boolean, holder: Hex | null): 'register' | 'records' | 'taken' {
+export function registerPlan(owner: Hex, taken: boolean, holder: Hex | null): 'register' | 'records' | 'taken' {
   if (!taken) return 'register';
-  return owner && holder && isAddressEqual(owner, holder) ? 'records' : 'taken';
+  return holder && isAddressEqual(owner, holder) ? 'records' : 'taken';
 }
 
 /** The label of a name directly under the parent, or null. */
@@ -180,13 +180,12 @@ export const EnsService = {
   },
 
   /**
-   * Register `<label>.<parent>` and write its records. With an owner, the name
-   * is an ERC-1155 token held by that address and its `addr` record points at
-   * it, and a call for a name the owner already holds writes only the records.
-   * Without one, the name is reserved: no holder and no `addr` record. The
-   * records write is retried within the call, since only an owned name resumes.
+   * Register `<label>.<parent>` and write its records. The name is an ERC-1155
+   * token held by `owner`, its `addr` record points at `owner`, and it never
+   * expires. A call for a name `owner` already holds writes only the records.
+   * The records write is retried within the call.
    */
-  async register(label: string, owner: Hex | null, texts: Record<string, string>): Promise<string> {
+  async register(label: string, owner: Hex, texts: Record<string, string>): Promise<string> {
     if (!validLabel(label)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
     const e = ensEnv();
     const name = subname(label, e.parent);
@@ -199,7 +198,7 @@ export const EnsService = {
         encodeFunctionData({
           abi: registryAbi,
           functionName: 'register',
-          args: [label, owner ?? zeroAddress, zeroAddress, e.resolver, owner ? OWNER_ROLES : 0n, NEVER_EXPIRES],
+          args: [label, owner, zeroAddress, e.resolver, OWNER_ROLES, NEVER_EXPIRES],
         }),
       );
     }

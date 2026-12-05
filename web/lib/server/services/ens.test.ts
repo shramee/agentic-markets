@@ -37,7 +37,6 @@ describe('registerPlan', () => {
 
   it('registers a free name', () => {
     expect(registerPlan(operator, false, null)).toBe('register');
-    expect(registerPlan(null, false, null)).toBe('register');
   });
 
   it('resumes with the records alone when the owner already holds the name', () => {
@@ -48,8 +47,7 @@ describe('registerPlan', () => {
     expect(registerPlan(operator, true, other)).toBe('taken');
   });
 
-  it('never resumes a reserved name', () => {
-    expect(registerPlan(null, true, null)).toBe('taken');
+  it('never resumes or takes over a reserved name', () => {
     expect(registerPlan(operator, true, null)).toBe('taken');
   });
 });
