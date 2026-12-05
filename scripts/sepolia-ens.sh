@@ -58,6 +58,9 @@ retry() { local i; for i in 1 2 3 4; do "$@" 2>/dev/null && return; sleep 3; don
 has_code() { [[ -n "${1:-}" && "$(retry cast code "$1" --rpc-url "$RPC_URL")" != "0x" ]]; }
 call() { retry cast call "$@" --rpc-url "$RPC_URL"; }
 now() { retry cast block latest --field timestamp --rpc-url "$RPC_URL"; }
+# settled <check...>: re-reads a few times before a check counts as false, so a
+# lagging or failed read never sends a duplicate transaction.
+settled() { local i; for i in 1 2 3 4; do "$@" && return; sleep 5; done; return 1; }
 lower() { tr '[:upper:]' '[:lower:]'; }
 same() { [[ "$(echo "$1" | lower)" == "$(echo "$2" | lower)" ]]; }
 # DNS wire format of a dotted name, as ENSv2 resolvers and the Universal Resolver take it.
@@ -217,13 +220,18 @@ operator() {
 # record with the roles it was granted, which `status` resolves end to end.
 check_name() {
   local reg name; reg=$(book agentRegistry); name="$CHECK.$PARENT"
-  if ! same "$(call "$reg" 'findOwner(string)(address)' $CHECK)" "$OPERATOR"; then
+  owned() { same "$(call "$reg" 'findOwner(string)(address)' $CHECK)" "$OPERATOR"; }
+  # A PermissionedResolver answers profile calls only through resolve(name, data).
+  has_addr() {
+    same "$(cast abi-decode 'f()(address)' "$(call "$(book resolver)" 'resolve(bytes,bytes)(bytes)' "$(dns "$name")" \
+      "$(cast calldata 'addr(bytes32)' "$(cast namehash "$name")")")" 2>/dev/null)" "$OPERATOR"
+  }
+  if ! settled owned; then
     echo "== registering $name as the operator"
     tx registerCheck "$OPERATOR_KEY" "$reg" 'register(string,address,address,address,uint256,uint64)' \
       $CHECK "$OPERATOR" 0x0000000000000000000000000000000000000000 "$(book resolver)" 0 $MAX_EXPIRY
   fi
-  # A PermissionedResolver answers profile calls only through resolve(name, data).
-  same "$(cast abi-decode 'f()(address)' "$(call "$(book resolver)" 'resolve(bytes,bytes)(bytes)' "$(dns "$name")" "$(cast calldata 'addr(bytes32)' "$(cast namehash "$name")")")")" "$OPERATOR" ||
+  settled has_addr ||
     tx setCheckAddr "$OPERATOR_KEY" "$(book resolver)" 'setAddress(bytes,uint256,bytes)' "$(dns "$name")" $COIN_ETH "$OPERATOR"
 }
 
@@ -241,8 +249,7 @@ write_env() {
   set_env ENS_CHAIN_ID $CHAIN_ID
   set_env ENS_PARENT_NAME "$PARENT"
   set_env ENS_REGISTRY_ADDRESS "$(book agentRegistry)"
-  set_env ENS_RESOLVER_ADDRESS "$(book resolver)"
-  echo "== wrote ENS settings to web/.env.local (operator key: .dev/sepolia-ens-operator.key)"
+  echo "== wrote ENS settings to web/.env.local (resolver: .dev/sepolia-ens.json, operator key: .dev/sepolia-ens-operator.key)"
 }
 
 # resolve <universalResolver> <name> -> the name's ETH address
