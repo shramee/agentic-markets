@@ -90,7 +90,10 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     getProver()
       .backend()
       .then((b) => setBackend(b.backend === 'webgpu' ? 'WebGPU' : `CPU${b.fallbackReason ? ` (${b.fallbackReason})` : ''}`))
-      .catch(() => setBackend('unavailable'));
+      .catch((e: Error) => {
+        setBackend('unavailable');
+        setError(e.message);
+      });
   }, []);
 
   // A different account is a different MIST identity.
