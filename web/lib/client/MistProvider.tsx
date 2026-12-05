@@ -3,11 +3,11 @@
 // One MistClient per connected account, shared through React context, plus
 // every console action with its progress stages.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { bytesToHex, createPublicClient, erc20Abi, http, type Hex, type PublicClient } from 'viem';
-import { useAccount, useConfig } from 'wagmi';
+import { bytesToHex, erc20Abi, type Hex, type PublicClient } from 'viem';
+import { useAccount, useBalance, useBlockNumber, useConfig, usePublicClient, useReadContract } from 'wagmi';
 import { signMessage } from 'wagmi/actions';
 import { MistClient, ownerOf, type StorageAdapter } from '@mistcash/sdk';
-import { chainOf, type PublicConfig } from '@/lib/shared/config';
+import type { PublicConfig } from '@/lib/shared/config';
 import { inboxKeys, open, type Envelope, type MistReceive } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
 import { browserChain, type WalletStatus } from './chain';
@@ -72,16 +72,14 @@ export const SPEND = ['Proving in your browser', 'Relayer submitting'];
 export function MistProvider({ config, children }: { config: PublicConfig; children: ReactNode }) {
   const wagmi = useConfig();
   const { address, isConnected } = useAccount();
-  const publicClient = useMemo(
-    () => createPublicClient({ chain: chainOf(config), transport: http(config.rpcUrl), pollingInterval: 1_000 }) as PublicClient,
-    [config],
-  );
+  // wagmi's client for the deployment's chain: one transport and one block poller for the whole console.
+  const publicClient = usePublicClient({ chainId: config.chainId }) as PublicClient;
   const [wallet, setWallet] = useState<WalletStatus>(null);
   const [session, setSession] = useState<Session>();
   const [task, setTask] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [backend, setBackend] = useState<string | null>(null);
-  const [view, setView] = useState({ isMember: false, shielded: 0n, publicUsdc: 0n, native: 0n });
+  const [view, setView] = useState({ isMember: false, shielded: 0n });
   const [receiveName, setReceiveName] = useState<string | null>(null);
   const taskRef = useRef<Task | null>(null);
 
@@ -104,37 +102,35 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     }
   }, [address, isConnected, session]);
 
+  // Wallet balances are wagmi queries, shared through the query cache and re-read on every new block.
+  const { data: native, refetch: refetchNative } = useBalance({ address, chainId: config.chainId });
+  const { data: publicUsdc, refetch: refetchUsdc } = useReadContract({
+    address: config.book.token,
+    abi: erc20Abi,
+    functionName: 'balanceOf',
+    args: address ? [address] : undefined,
+    chainId: config.chainId,
+    query: { enabled: !!address },
+  });
+  const { data: block } = useBlockNumber({ chainId: config.chainId, watch: true });
+  useEffect(() => {
+    if (!address) return;
+    void refetchNative();
+    void refetchUsdc();
+  }, [block, address, refetchNative, refetchUsdc]);
+
   const refresh = useCallback(
     async (s: Session | undefined = session) => {
-      const who = s?.address ?? address;
-      if (!who) return;
-      const [publicUsdc, native, isMember] = await Promise.all([
-        publicClient.readContract({ address: config.book.token, abi: erc20Abi, functionName: 'balanceOf', args: [who] }),
-        publicClient.getBalance({ address: who }),
-        s ? s.treasury.isMember() : Promise.resolve(false),
-      ]);
-      setView({ isMember, publicUsdc, native, shielded: s ? s.treasury.getShieldedBalance() : 0n });
+      if (!address) return;
+      const [, , isMember] = await Promise.all([refetchNative(), refetchUsdc(), s ? s.treasury.isMember() : Promise.resolve(false)]);
+      setView({ isMember, shielded: s ? s.treasury.getShieldedBalance() : 0n });
     },
-    [session, address, publicClient, config.book.token],
+    [session, address, refetchNative, refetchUsdc],
   );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  // Wallet balances come from the chain: re-read them on every new block.
-  const who = session?.address ?? address;
-  useEffect(() => {
-    if (!who) return;
-    const read = async () => {
-      const [publicUsdc, native] = await Promise.all([
-        publicClient.readContract({ address: config.book.token, abi: erc20Abi, functionName: 'balanceOf', args: [who] }),
-        publicClient.getBalance({ address: who }),
-      ]);
-      setView((v) => (v.publicUsdc === publicUsdc && v.native === native ? v : { ...v, publicUsdc, native }));
-    };
-    return publicClient.watchBlockNumber({ onBlockNumber: () => void read().catch(() => {}), emitOnBegin: true, poll: true });
-  }, [who, publicClient, config.book.token]);
 
   const onProgress = useCallback((label: string) => {
     const t = taskRef.current;
@@ -306,6 +302,8 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       consoleKey: session?.consoleKey,
       treasury: session?.treasury,
       ...view,
+      publicUsdc: publicUsdc ?? 0n,
+      native: native?.value ?? 0n,
       backend,
       receiveName,
       task,
@@ -324,7 +322,7 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       runTask,
       api,
     }),
-    [config, publicClient, address, session, view, backend, receiveName, task, wallet, error, unlock, refresh, faucet, addToTreasury, fundAgent, withdraw, payPrivately, claimReceiveName, checkInbox, runTask, api],
+    [config, publicClient, address, session, view, publicUsdc, native, backend, receiveName, task, wallet, error, unlock, refresh, faucet, addToTreasury, fundAgent, withdraw, payPrivately, claimReceiveName, checkInbox, runTask, api],
   );
 
   return <MistContext.Provider value={value}>{children}</MistContext.Provider>;
