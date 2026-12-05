@@ -61,10 +61,13 @@ export function documentHash(d: Omit<DocumentOpening, 'v'>): Hex {
 
 const bodyBytes = (body: string) => new TextEncoder().encode(body).length;
 
-/** Checks an opening's shape, or returns an error message. Addresses come back checksummed. */
-export function validateOpening(x: unknown): { opening: DocumentOpening } | { error: string } {
-  const o = x as Partial<DocumentOpening> | null;
-  if (!o || typeof o !== 'object' || o.v !== 1) return { error: 'Expected a version 1 document opening.' };
+/** The fields that place a document on a Job. */
+export type DocumentHeader = Pick<DocumentOpening, 'kind' | 'jobId' | 'customer' | 'provider'>;
+
+/** Checks a document's kind, Job and parties, or returns an error message. Addresses come back checksummed. */
+export function validateHeader(x: unknown): { header: DocumentHeader } | { error: string } {
+  const o = x as Partial<DocumentHeader> | null;
+  if (!o || typeof o !== 'object') return { error: 'Expected a document.' };
   if (!DOCUMENT_KINDS.includes(o.kind as DocumentKind)) return { error: `kind is one of: ${DOCUMENT_KINDS.join(', ')}.` };
   if (typeof o.jobId !== 'string' || !/^(0|[1-9][0-9]{0,77})$/.test(o.jobId) || BigInt(o.jobId) >= 2n ** 256n) {
     return { error: 'jobId is a decimal Job id.' };
@@ -73,12 +76,19 @@ export function validateOpening(x: unknown): { opening: DocumentOpening } | { er
   if (typeof o.customer !== 'string' || !isAddress(o.customer) || typeof o.provider !== 'string' || !isAddress(o.provider)) {
     return { error: 'customer and provider are addresses.' };
   }
+  return { header: { kind: o.kind as DocumentKind, jobId: o.jobId, customer: getAddress(o.customer), provider: getAddress(o.provider) } };
+}
+
+/** Checks an opening's shape, or returns an error message. Addresses come back checksummed. */
+export function validateOpening(x: unknown): { opening: DocumentOpening } | { error: string } {
+  const o = x as Partial<DocumentOpening> | null;
+  if (!o || typeof o !== 'object' || o.v !== 1) return { error: 'Expected a version 1 document opening.' };
+  const h = validateHeader(o);
+  if ('error' in h) return h;
   if (typeof o.salt !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(o.salt)) return { error: 'salt is 32 bytes of hex.' };
   if (typeof o.body !== 'string' || !o.body.trim()) return { error: 'body is required.' };
   if (bodyBytes(o.body) > MAX_BODY_BYTES) return { error: `body is at most ${MAX_BODY_BYTES} bytes.` };
-  return {
-    opening: { v: 1, kind: o.kind as DocumentKind, jobId: o.jobId, customer: getAddress(o.customer), provider: getAddress(o.provider), salt: o.salt.toLowerCase() as Hex, body: o.body },
-  };
+  return { opening: { v: 1, ...h.header, salt: o.salt.toLowerCase() as Hex, body: o.body } };
 }
 
 /** A document sealed to both parties: what the author stores and puts on chain. */
@@ -142,3 +152,45 @@ export function checkReveal(opening: DocumentOpening, job: JobParties, onchainHa
 
 /** The message the author's acting key signs to store a document. */
 export const storeMessage = (hash: Hex) => `Store MIST market document ${hash.toLowerCase()}`;
+
+/** A stored document as the API returns it: sealed, never plaintext. */
+export interface JobDocumentView {
+  hash: Hex;
+  kind: DocumentKind;
+  /** Decimal Job id; "0" for a brief. */
+  jobId: string;
+  customer: Address;
+  provider: Address;
+  author: Party;
+  /** Each party's inbox public key, which later documents on the Job seal to. */
+  inboxes: Record<Party, Hex>;
+  envelopes: Record<Party, Envelope>;
+  /** True once a party has revealed the opening to the Committee. */
+  revealed: boolean;
+  createdAt: string;
+}
+
+/** What the author posts to store a sealed document. */
+export interface StoreDocumentRequest {
+  hash: Hex;
+  kind: DocumentKind;
+  jobId: string;
+  customer: Address;
+  provider: Address;
+  inboxes: Record<Party, Hex>;
+  envelopes: Record<Party, Envelope>;
+  /** The author's acting key's signature over `storeMessage(hash)`. */
+  signature: Hex;
+}
+
+/** The store request for a sealed document, signed by the author's acting key. */
+export const storeRequest = (sealed: SealedDocument, inboxes: Record<Party, Hex>, signature: Hex): StoreDocumentRequest => ({
+  hash: sealed.hash,
+  kind: sealed.opening.kind,
+  jobId: sealed.opening.jobId,
+  customer: sealed.opening.customer,
+  provider: sealed.opening.provider,
+  inboxes,
+  envelopes: sealed.envelopes,
+  signature,
+});
