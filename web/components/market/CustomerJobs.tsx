@@ -22,9 +22,12 @@ import {
   type JobDocuments,
 } from '@/lib/client/jobs';
 import { MAX_NOTE_BYTES, customerStanding, type CustomerAction } from '@/lib/shared/market-escrow';
-import type { JobStatus } from '@/lib/shared/market-jobs';
+import type { JobStatus, JobView } from '@/lib/shared/market-jobs';
 
 const when = (t: number) => new Date(t * 1000).toLocaleString();
+
+/** What an action can change on a Job: its status, or its Review. */
+const stateOf = (job?: JobView) => `${job?.status}:${job?.review?.score ?? 0}`;
 
 const STATUS_TAG: Record<JobStatus, string> = {
   Funded: 'azure',
@@ -43,6 +46,8 @@ export function CustomerJobs() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<bigint | null>(null);
+  // A Job an action just changed: the index catches up a moment after the transaction.
+  const [watch, setWatch] = useState<{ id: bigint; from: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -57,6 +62,17 @@ export function CustomerJobs() {
   useEffect(() => {
     if (!task) void load();
   }, [task, load]);
+
+  useEffect(() => {
+    if (!watch || task) return;
+    let tries = 0;
+    const timer = setInterval(async () => {
+      const fresh = await customerJobs(config, publicClient, customerKey, api).catch(() => null);
+      if (fresh) setLoaded(fresh);
+      if ((fresh && stateOf(fresh.jobs.find((j) => j.id === watch.id)?.job) !== watch.from) || ++tries >= 15) setWatch(null);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [watch, task, config, publicClient, customerKey, api]);
 
   const opened = loaded?.jobs.find((j) => j.id === open) ?? null;
   return (
@@ -112,14 +128,14 @@ export function CustomerJobs() {
           </table>
         )}
       </div>
-      {opened && loaded && <JobModal c={opened} loaded={loaded} onClose={() => setOpen(null)} />}
+      {opened && loaded && <JobModal c={opened} loaded={loaded} onSent={() => setWatch({ id: opened.id, from: stateOf(opened.job) })} onClose={() => setOpen(null)} />}
     </section>
   );
 }
 
 type Form = null | 'revise' | 'dispute' | 'review';
 
-function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onClose: () => void }) {
+function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Loaded; onSent: () => void; onClose: () => void }) {
   const t = useToken();
   const { config, publicClient, api, runTask, task, error } = useMist();
   const [docs, setDocs] = useState<JobDocuments | null>(null);
@@ -158,6 +174,7 @@ function JobModal({ c, loaded, onClose }: { c: CustomerJob; loaded: Loaded; onCl
     const tx = await runTask(`${label} on Job #${c.id}`, stages, (step) => fn(ctxFor(step)));
     if (tx) {
       setDone({ label, tx });
+      onSent();
       setForm(null);
       setText('');
     }
