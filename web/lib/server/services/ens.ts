@@ -86,29 +86,51 @@ function make() {
     contracts: e.chainId === 11155111 ? { ensUniversalResolver: { address: UNIVERSAL_RESOLVER_V2 } } : undefined,
   });
   const account = privateKeyToAccount(e.operatorKey);
+  // Public Sepolia RPCs rate-limit bursts: back off for up to about a minute.
+  const transport = http(e.rpcUrl, { retryCount: 7, retryDelay: 500 });
   return {
-    pub: createPublicClient({ chain, transport: http(e.rpcUrl) }),
-    wallet: createWalletClient({ chain, transport: http(e.rpcUrl), account }),
+    pub: createPublicClient({ chain, transport }),
+    wallet: createWalletClient({ chain, transport, account }),
   };
 }
 const ens = () => (clients ??= make());
 
-const NONCE_RACE = /nonce too low|replacement transaction underpriced|already known/i;
+const RATE_LIMITED = /rate limit|exceeds defined limit|status: 429/i;
+const NONCE_RACE = /nonce too low|replacement transaction underpriced/i;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-let writes: Promise<unknown> = Promise.resolve();
-/** One operator write at a time, retrying nonce races with other users of the key. */
-function write(fn: () => Promise<Hex>): Promise<Hex> {
-  const next = writes.catch(() => {}).then(async () => {
-    let hash: Hex;
-    for (let i = 0; ; i++) {
+/**
+ * Sign one transaction and send it until the node takes it. A rate limit
+ * resends the same bytes (viem never retries a send); a nonce race with
+ * another user of the key signs it again with a fresh nonce.
+ */
+async function send(to: Hex, data: Hex): Promise<Hex> {
+  const { wallet } = ens();
+  for (let signed = 0; ; signed++) {
+    const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest({ to, data }));
+    for (let sent = 0; ; sent++) {
       try {
-        hash = await fn();
-        break;
+        return await wallet.sendRawTransaction({ serializedTransaction });
       } catch (err) {
-        if (i >= 4 || !NONCE_RACE.test((err as Error).message)) throw err;
-        await new Promise((r) => setTimeout(r, 3000));
+        const message = (err as Error).message;
+        if (/already known/i.test(message)) return keccak256(serializedTransaction);
+        if (RATE_LIMITED.test(message) && sent < 8) {
+          await sleep(1000 * (sent + 1));
+          continue;
+        }
+        if (NONCE_RACE.test(message) && signed < 4) break;
+        throw err;
       }
     }
+    await sleep(3000);
+  }
+}
+
+let writes: Promise<unknown> = Promise.resolve();
+/** One operator write at a time, so nonces never race inside this server. */
+function write(to: Hex, data: Hex): Promise<Hex> {
+  const next = writes.catch(() => {}).then(async () => {
+    const hash = await send(to, data);
     const r = await ens().pub.waitForTransactionReceipt({ hash });
     if (r.status === 'reverted') throw new Error(`ENS write reverted: ${hash}`);
     return hash;
@@ -150,17 +172,15 @@ export const EnsService = {
     const e = ensEnv();
     const name = subname(label, e.parent);
     if (await EnsService.isTaken(label)) throw new Error(`${name} is taken.`);
-    await write(() =>
-      ens().wallet.writeContract({
-        address: e.registry,
+    await write(
+      e.registry,
+      encodeFunctionData({
         abi: registryAbi,
         functionName: 'register',
         args: [label, owner ?? zeroAddress, zeroAddress, e.resolver, owner ? OWNER_ROLES : 0n, NEVER_EXPIRES],
       }),
     );
-    await write(() =>
-      ens().wallet.writeContract({ address: e.resolver, abi: resolverAbi, functionName: 'multicall', args: [recordCalls(name, owner, texts)] }),
-    );
+    await write(e.resolver, encodeFunctionData({ abi: resolverAbi, functionName: 'multicall', args: [recordCalls(name, owner, texts)] }));
     return name;
   },
 
