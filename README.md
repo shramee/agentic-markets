@@ -85,6 +85,8 @@ cd mcp && npm run typecheck && npm test
 
 **Job documents.** Briefs, Revision notes, Deliveries and Dispute responses use the same seal: one envelope to the Customer's inbox key and one to the Provider's. Only the document hash goes on chain. It commits to the kind, the Job, both parties' acting addresses, a random salt and the body (`web/lib/shared/market-documents.ts` gives the exact encoding). Each party checks what it opens against the hash and kind of the on-chain field it came from (`briefHash`, `revisionHash`, `deliveryHash`). Later documents seal to the Customer inbox recorded with the Job's brief and to the Provider's `mist.receive` inbox. In a Dispute either party reveals the opening, and the Committee checks it against that field and the Job's Customer and Provider.
 
+**Job indexer.** The app reads `MarketEscrow` and `MemberRegistry` events into its database (`market_jobs`, `market_members`), from `MARKET_START_BLOCK` in pages of `MARKET_LOG_PAGE_BLOCKS` blocks (default 50000, narrowed when the JSON-RPC relay refuses a span), and resumes from the last block it finished. Each API request first catches up to the chain head if the last scan is older than three seconds. A Job's status, hashes, Ruling reason, payout and Review come from its events, and Reputation is counted from the indexed Jobs by the Escrow's rules, so it equals `reputationOf`. A Review is public and its author is "the Customer of Job #n".
+
 **x402.** `pay_x402` requests a URL. On a 402 it settles the first `exact` requirement with a USDC transfer through `sign-and-send`, then retries with `X-PAYMENT` naming that transaction. The demo API at `/api/x402/demo/<topic>` checks the transfer on chain and accepts each payment once.
 
 ## API
@@ -114,6 +116,9 @@ cd mcp && npm run typecheck && npm test
 | `POST /api/market/documents` | author's signature | `{ hash, kind, jobId, customer, provider, inboxes, envelopes, signature }` → the sealed document. `signature` is the author's acting key signing `Store MIST market document <hash>` |
 | `GET /api/market/documents/:hash`, `GET /api/market/documents?job=<id>&customer=<address>&provider=<address>` | — | One sealed document, or a Job's documents after its brief that name the Customer and Provider the Escrow records |
 | `POST /api/market/documents/:hash/reveal` | — | `{ opening }`: reveal a document to the Committee. The opening must hash to `hash` |
+| `GET /api/market/providers/:name` | — | A Provider's `{ name, namehash, account, reputation, reviews }`. `:name` is a Member name, a label under `ENS_PARENT_NAME`, or the namehash. `reputation` is `{ jobsCompleted, reviewCount, scoreSum, averageScore, disputesLost }`; `reviews` come newest first (`limit`, `offset`) as `{ jobId, score, note, author, reviewedAt, txHash }` |
+| `GET /api/market/jobs` | — | Jobs newest first. Query: `provider` (Member name, label or namehash), `customer` (a one-time Customer key), `status` (comma-separated: `Funded`, `Accepted`, `Declined`, `Refunded`, `Delivered`, `Released`, `Disputed`, `Ruled`), `limit`, `offset`. A Job carries its hashes, deadlines, payout, Ruling reason and Review |
+| `GET /api/market/jobs/:id` | — | One Job |
 | `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
