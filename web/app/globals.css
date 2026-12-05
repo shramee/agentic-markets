@@ -521,6 +521,32 @@ pre,
   border-left-color: var(--ok);
 }
 
+.fee {
+  border: 1px solid var(--line);
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--ink-2);
+  display: grid;
+  gap: 4px;
+}
+
+.fee-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fee-row.total {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin-top: 2px;
+  color: var(--ink);
+}
+
+.fee-note {
+  font-size: 12px;
+}
+
 .empty {
   border: 1px dashed var(--line-2);
   padding: 28px;

@@ -1,16 +1,24 @@
 // The browser ChainAdapter: reads and logs through the RPC, writes through the
-// connected wallet (switched to the deployment's chain first), and spends and
-// joins through the relayer, so the user's address never signs them.
+// connected wallet (switched to the deployment's chain first), and spends
+// through the relayer, so the user's address never signs them.
 import { parseAbi, type Hex, type PublicClient } from 'viem';
 import type { Config } from 'wagmi';
 import { getAccount, sendTransaction, switchChain } from 'wagmi/actions';
 import { CORE_ABI, type ChainAdapter, type SentTx } from '@mistcash/sdk';
-import { relayedCall } from '@/lib/shared/relay';
+import { isSpend, type RelayQuote } from '@/lib/shared/relay';
 
 const abi = parseAbi(CORE_ABI);
 
 /** What the wallet is doing right now, for the task bar. */
 export type WalletStatus = { kind: 'switching' } | { kind: 'confirm' } | { kind: 'mining'; hash: Hex } | null;
+
+/** The relayer's price for one spend: `recipient` gets `gas` (native, display units); null quotes a fee-only spend. */
+export async function quoteRelay(recipient: Hex | null, gas = '0'): Promise<RelayQuote> {
+  const res = await fetch('/api/relay/quote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipient, gas }) });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error ?? 'The relayer gave no quote.');
+  return body as RelayQuote;
+}
 
 export async function relay(tx: { to: Hex; data: Hex }): Promise<SentTx> {
   const res = await fetch('/api/relay', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(tx) });
@@ -39,7 +47,7 @@ export function browserChain(opts: {
     readContract: (address, functionName, args) =>
       publicClient.readContract({ address, abi, functionName: functionName as never, args: args as never }),
     sendTransaction: async (tx) => {
-      if (relayedCall(tx.data)) return relay(tx);
+      if (isSpend(tx.data)) return relay(tx);
       try {
         if (getAccount(wagmi).chainId !== chainId) {
           onWallet({ kind: 'switching' });

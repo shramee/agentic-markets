@@ -14,6 +14,8 @@ export interface PublicConfig {
   /** The ENS parent for agent subnames, or null when ENS is off. */
   ensParent: string | null;
   devWallet: boolean;
+  /** Native gas bought for an agent when it is funded, in display units. */
+  agentGas: string;
   /** Where the MCP server runs from, and the API it calls. */
   mcp: { serverPath: string; apiUrl: string };
 }

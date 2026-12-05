@@ -3,14 +3,15 @@
 // One MistClient per connected account, shared through React context, plus
 // every console action with its progress stages.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { bytesToHex, erc20Abi, type Hex, type PublicClient } from 'viem';
+import { bytesToHex, encodeFunctionData, erc20Abi, parseAbi, parseUnits, type Hex, type PublicClient } from 'viem';
 import { useAccount, useBalance, useBlockNumber, useConfig, usePublicClient, useReadContract } from 'wagmi';
 import { signMessage } from 'wagmi/actions';
 import { MistClient, ownerOf, type StorageAdapter } from '@mistcash/sdk';
 import type { PublicConfig } from '@/lib/shared/config';
 import { inboxKeys, open, type Envelope, type MistReceive } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
-import { browserChain, type WalletStatus } from './chain';
+import type { RelayQuote } from '@/lib/shared/relay';
+import { browserChain, quoteRelay, type WalletStatus } from './chain';
 import { consoleKey, mistSecret } from './identity';
 import { getProver } from './prover';
 import { loadWallet, localStore, saveWallet } from './storage';
@@ -52,11 +53,12 @@ export interface MistState {
   refresh: () => Promise<void>;
   faucet: () => Promise<void>;
   addToTreasury: (amount: bigint) => Promise<boolean>;
-  fundAgent: (address: Hex, amount: bigint) => Promise<Hex | null>;
-  /** Withdraw from the treasury to any address. */
-  withdraw: (to: Hex, amount: bigint) => Promise<Hex | null>;
+  /** The relay fee for a spend paying `recipient` (null: fee only) and buying it `gas` native. */
+  quote: (recipient: Hex | null, gas?: string) => Promise<RelayQuote>;
+  /** Withdraw from the treasury to any address, under `quote`. */
+  withdraw: (to: Hex, amount: bigint, quote: RelayQuote) => Promise<Hex | null>;
   treasury?: MistTreasuryService;
-  payPrivately: (name: string, receive: MistReceive, amount: bigint) => Promise<Hex | null>;
+  payPrivately: (name: string, receive: MistReceive, amount: bigint, quote: RelayQuote) => Promise<Hex | null>;
   claimReceiveName: (label: string) => Promise<boolean>;
   checkInbox: () => Promise<number>;
   /** Run `fn` as a task with these stages; `step(label)` moves to a stage. */
@@ -68,6 +70,13 @@ const MistContext = createContext<MistState | null>(null);
 
 export const JOIN = ['Exchanging keys', 'Registering'];
 export const SPEND = ['Proving in your browser', 'Relayer submitting'];
+
+/** `q`, or a fresh quote on the same terms when it has under two minutes left. */
+export async function freshQuote(q: RelayQuote): Promise<RelayQuote> {
+  if (Number(q.order.deadline) - Date.now() / 1000 > 120) return q;
+  const recipient = BigInt(q.order.recipient) === 0n ? null : q.order.recipient;
+  return quoteRelay(recipient, q.gasNative);
+}
 
 export function MistProvider({ config, children }: { config: PublicConfig; children: ReactNode }) {
   const wagmi = useConfig();
@@ -216,13 +225,19 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     }
   }, [address, wagmi, config, publicClient, onProgress, refresh]);
 
+  // The test token's faucet is open: the wallet mints to itself and pays its own gas.
   const faucet = useCallback(async () => {
     if (!address) return;
     await runTask('Requesting test USDC', [`Minting 100 ${config.token.symbol}`], async () => {
-      const res = await fetch('/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
-      if (!res.ok) throw new Error((await res.json()).error);
+      const chain = browserChain({ wagmi, publicClient, account: address, chainId: config.chainId, startBlock: BigInt(config.startBlock), onWallet: setWallet });
+      const data = encodeFunctionData({
+        abi: parseAbi(['function faucet(address to, uint256 amount)']),
+        functionName: 'faucet',
+        args: [address, parseUnits('100', config.token.decimals)],
+      });
+      await chain.sendTransaction({ to: config.book.token, data });
     });
-  }, [address, runTask, config.token.symbol]);
+  }, [address, runTask, wagmi, publicClient, config]);
 
   const addToTreasury = useCallback(
     async (amount: bigint) =>
@@ -234,29 +249,22 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     [session, runTask],
   );
 
-  const fundAgent = useCallback(
-    async (agent: Hex, amount: bigint) =>
-      runTask('Funding agent', [...JOIN, ...SPEND], async () => {
-        if (!session) throw new Error('Unlock your MIST identity first.');
-        return session.treasury.fundAgentWallet(agent, amount);
-      }),
-    [session, runTask],
-  );
+  const quote = useCallback((recipient: Hex | null, gas?: string) => quoteRelay(recipient, gas), []);
 
   const withdraw = useCallback(
-    async (to: Hex, amount: bigint) =>
+    async (to: Hex, amount: bigint, q: RelayQuote) =>
       runTask('Withdrawing from treasury', [...JOIN, ...SPEND], async () => {
         if (!session) throw new Error('Unlock your MIST identity first.');
-        return session.treasury.withdraw(to, amount);
+        return session.treasury.withdraw(to, amount, await freshQuote(q));
       }),
     [session, runTask],
   );
 
   const payPrivately = useCallback(
-    async (name: string, receive: MistReceive, amount: bigint) =>
+    async (name: string, receive: MistReceive, amount: bigint, q: RelayQuote) =>
       runTask(`Paying ${name} privately`, [...JOIN, ...SPEND, 'Sealing to their inbox'], async (step) => {
         if (!session) throw new Error('Unlock your MIST identity first.');
-        const { txHash, envelope } = await session.treasury.payPrivately(receive, amount);
+        const { txHash, envelope } = await session.treasury.payPrivately(receive, amount, await freshQuote(q));
         step('Sealing to their inbox');
         await api('/api/ens/inbox', { method: 'POST', body: JSON.stringify({ name, envelope }) });
         return txHash;
@@ -314,7 +322,7 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       refresh: () => refresh(),
       faucet,
       addToTreasury,
-      fundAgent,
+      quote,
       withdraw,
       payPrivately,
       claimReceiveName,
@@ -322,7 +330,7 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       runTask,
       api,
     }),
-    [config, publicClient, address, session, view, publicUsdc, native, backend, receiveName, task, wallet, error, unlock, refresh, faucet, addToTreasury, fundAgent, withdraw, payPrivately, claimReceiveName, checkInbox, runTask, api],
+    [config, publicClient, address, session, view, publicUsdc, native, backend, receiveName, task, wallet, error, unlock, refresh, faucet, addToTreasury, quote, withdraw, payPrivately, claimReceiveName, checkInbox, runTask, api],
   );
 
   return <MistContext.Provider value={value}>{children}</MistContext.Provider>;

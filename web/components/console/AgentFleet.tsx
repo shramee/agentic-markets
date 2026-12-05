@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { isAddress, type Hex } from 'viem';
-import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
+import { JOIN, SPEND, freshQuote, useMist } from '@/lib/client/MistProvider';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
 import { AddressLink, TxLink } from './Links';
 import { useToken } from './format';
+import { RelayFee, useRelayQuote } from './RelayFee';
 
 interface TxLog {
   id: number;
@@ -102,8 +103,8 @@ export function AgentFleet() {
 
 function SpawnModal({ onClose }: { onClose: () => void }) {
   const t = useToken();
-  const { config, shielded, runTask, treasury, api, task, error } = useMist();
-  const [form, setForm] = useState({ name: '', device: '', path: '', fundAmount: '10', maxPerTx: '1', dailyLimit: '5' });
+  const { config, shielded, runTask, treasury, api, task, error, quote, address } = useMist();
+  const [form, setForm] = useState({ name: '', device: '', path: '', fundAmount: '10', gas: config.agentGas, maxPerTx: '1', dailyLimit: '5' });
   const [created, setCreated] = useState<Agent | null>(null);
   const [funded, setFunded] = useState<Hex | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
@@ -119,18 +120,25 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   }
   if (!problem && (form.device.trim() === '') !== (form.path.trim() === '')) problem = 'A binding needs both a device name and a path.';
   if (!problem && form.name && !validLabel(form.name)) problem = 'Names are 3–32 characters: a-z, 0-9 and inner hyphens.';
-  if (!problem && fund > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}.`;
+  const gas = /^\d+(\.\d+)?$/.test(form.gas) ? form.gas : null;
+  if (!problem && gas === null) problem = `Gas looks like 2 or 0.5 ${config.nativeSymbol}.`;
+  const funding = fund > 0n || Number(gas ?? 0) > 0;
+  // The fee does not depend on who receives: preview it before the agent exists.
+  const fee = useRelayQuote(address ?? undefined, gas ?? '0', funding && !!treasury);
+  const maxIn = fee.quote ? BigInt(fee.quote.order.maxIn) : 0n;
+  if (!problem && fund + maxIn > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}: not enough for this and the relay fee.`;
 
   const spawn = async () => {
-    const stages = ['Creating the agent wallet', ...(fund > 0n ? [...JOIN, ...SPEND, 'Logging the funding'] : [])];
+    const stages = ['Creating the agent wallet', ...(funding ? ['Quoting the relay', ...JOIN, ...SPEND, 'Logging the funding'] : [])];
     await runTask(`Spawning ${form.name}`, stages, async (step) => {
       const c = await api<Agent>('/api/agents', {
         method: 'POST',
         body: JSON.stringify({ name: form.name, device: form.device, path: form.path, maxPerTx: form.maxPerTx, dailyLimit: form.dailyLimit }),
       });
       setCreated(c);
-      if (fund === 0n || !treasury) return;
-      const txHash = await treasury.fundAgentWallet(c.address, fund);
+      if (!funding || !treasury) return;
+      step('Quoting the relay');
+      const txHash = await treasury.fundAgentWallet(c.address, fund, await quote(c.address, gas ?? '0'));
       step('Logging the funding');
       await api(`/api/agents/${c.id}/fund`, { method: 'POST', body: JSON.stringify({ txHash }) });
       setFunded(txHash);
@@ -174,13 +182,22 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 are created automatically the first time a new device and path connect.
               </p>
             </details>
-            <label className="field">
-              Fund from treasury
-              <div className="input-suffix">
-                <input className="input" inputMode="decimal" value={form.fundAmount} onChange={set('fundAmount')} />
-                <span>{t.symbol}</span>
-              </div>
-            </label>
+            <div className="grid-2">
+              <label className="field">
+                Fund from treasury
+                <div className="input-suffix">
+                  <input className="input" inputMode="decimal" value={form.fundAmount} onChange={set('fundAmount')} />
+                  <span>{t.symbol}</span>
+                </div>
+              </label>
+              <label className="field">
+                Gas for its own transactions
+                <div className="input-suffix">
+                  <input className="input" inputMode="decimal" value={form.gas} onChange={set('gas')} />
+                  <span>{config.nativeSymbol}</span>
+                </div>
+              </label>
+            </div>
             <div className="grid-2">
               <label className="field">
                 Max per transaction
@@ -197,9 +214,11 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 </div>
               </label>
             </div>
+            {funding && <RelayFee {...fee} recipientLabel="the agent" />}
             <p className="faint" style={{ margin: 0, fontSize: 13 }}>
               The server makes a fresh wallet. Your browser then proves one withdrawal from the treasury into it, and a relayer
-              submits it, so the agent has no on-chain link to you.
+              submits it, so the agent has no on-chain link to you. The same withdrawal pays the relayer and buys the agent its
+              gas on Uniswap.
             </p>
             {problem && form.name && <div className="notice">{problem}</div>}
             <button className="btn coral block" disabled={!!task || !form.name || !!problem} onClick={spawn}>
@@ -245,7 +264,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   const { config, api, runTask, treasury, task, shielded } = useMist();
   const [editing, setEditing] = useState(false);
   const [policy, setPolicy] = useState({ maxPerTx: fromUnits(agent.maxPerTx, t.decimals), dailyLimit: fromUnits(agent.dailyLimit, t.decimals) });
-  const [topUp, setTopUp] = useState('');
+  const [topUp, setTopUp] = useState<{ amount: string; gas: string } | null>(null);
   const [binding, setBinding] = useState<{ device: string; path: string } | null>(null);
   const [out, setOut] = useState<{ to: string; amount: string } | null>(null);
   const { address: me } = useMist();
@@ -258,14 +277,24 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
       await onChange();
     });
 
+  let topUpUnits = 0n;
+  try {
+    topUpUnits = toUnits(topUp?.amount || '0', t.decimals);
+  } catch {}
+  const topUpGas = topUp && /^\d+(\.\d+)?$/.test(topUp.gas) ? topUp.gas : null;
+  const topUpWanted = topUpUnits > 0n || Number(topUpGas ?? 0) > 0;
+  const fee = useRelayQuote(agent.address, topUpGas ?? '0', !!treasury && topUpWanted);
+  const topUpMaxIn = fee.quote ? BigInt(fee.quote.order.maxIn) : 0n;
+  // An agent low on gas gets AGENT_GAS by default.
+  const gasDefault = Number(agent.balanceNative) < Number(config.agentGas) / 2 ? config.agentGas : '0';
+
   const fund = async () => {
-    const amount = toUnits(topUp || '0', t.decimals);
     await runTask(`Topping up ${agent.name}`, [...JOIN, ...SPEND, 'Logging the funding'], async (step) => {
-      if (!treasury) throw new Error('Unlock your MIST identity first.');
-      const txHash = await treasury.fundAgentWallet(agent.address, amount);
+      if (!treasury || !fee.quote) throw new Error('Unlock your MIST identity first.');
+      const txHash = await treasury.fundAgentWallet(agent.address, topUpUnits, await freshQuote(fee.quote));
       step('Logging the funding');
       await api(`/api/agents/${agent.id}/fund`, { method: 'POST', body: JSON.stringify({ txHash }) });
-      setTopUp('');
+      setTopUp(null);
       await onChange();
     });
   };
@@ -292,11 +321,6 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
       setBinding(null);
       await onChange();
     });
-
-  let topUpUnits = 0n;
-  try {
-    topUpUnits = toUnits(topUp || '0', t.decimals);
-  } catch {}
 
   return (
     <article className="agent">
@@ -403,12 +427,8 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
         </div>
       ) : (
         <div className="row wrap-row" style={{ gap: 8 }}>
-          <div className="input-suffix" style={{ width: 160 }}>
-            <input className="input" style={{ height: 30, fontSize: 13 }} placeholder="Top up" inputMode="decimal" value={topUp} onChange={(e) => setTopUp(e.target.value)} />
-            <span>{t.symbol}</span>
-          </div>
-          <button className="btn sm" disabled={!!task || topUpUnits <= 0n || topUpUnits > shielded} onClick={fund}>
-            Fund
+          <button className="btn sm" disabled={!!task || !treasury} onClick={() => setTopUp(topUp ? null : { amount: '', gas: gasDefault })}>
+            Top up
           </button>
           <button className="btn sm ghost" onClick={() => setEditing(true)} disabled={!!task}>
             Edit caps
@@ -416,6 +436,39 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
           <button className="btn sm ghost" onClick={() => setOut({ to: '', amount: '' })} disabled={!!task || held === 0n}>
             Withdraw
           </button>
+        </div>
+      )}
+
+      {topUp && (
+        <div className="stack-sm">
+          <div className="grid-2">
+            <label className="field">
+              From treasury
+              <div className="input-suffix">
+                <input className="input" inputMode="decimal" placeholder="0" value={topUp.amount} onChange={(e) => setTopUp({ ...topUp, amount: e.target.value })} autoFocus />
+                <span>{t.symbol}</span>
+              </div>
+            </label>
+            <label className="field">
+              Gas
+              <div className="input-suffix">
+                <input className="input" inputMode="decimal" value={topUp.gas} onChange={(e) => setTopUp({ ...topUp, gas: e.target.value })} />
+                <span>{config.nativeSymbol}</span>
+              </div>
+            </label>
+          </div>
+          {topUpWanted && <RelayFee {...fee} recipientLabel="the agent" />}
+          {topUpUnits + topUpMaxIn > shielded && <span className="faint" style={{ fontSize: 13 }}>That and the relay fee are more than your shielded balance.</span>}
+          <div className="row">
+            <button className="btn sm" disabled={!!task || !topUpWanted || !fee.quote || topUpUnits + topUpMaxIn > shielded} onClick={fund}>
+              Fund {topUpUnits > 0n ? `${t.format(topUpUnits)} ${t.symbol}` : ''}
+              {topUpUnits > 0n && Number(topUpGas ?? 0) > 0 ? ' + ' : ''}
+              {Number(topUpGas ?? 0) > 0 ? `${topUpGas} ${config.nativeSymbol}` : ''}
+            </button>
+            <button className="btn sm ghost" onClick={() => setTopUp(null)}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 

@@ -75,7 +75,7 @@ export async function agentReceive(privateKey: Hex) {
   return { owner, inbox: inboxKeys(privateKey) };
 }
 
-/** A MistClient acting for the agent: its EOA sends deposits, the relayer sends spends and joins. */
+/** A MistClient acting for the agent: its EOA sends deposits and joins, the relayer sends spends. */
 export async function agentClient(agent: AgentRow, callbacks?: MistCallbacks) {
   const pk = agentKey(agent);
   const account = privateKeyToAccount(pk);

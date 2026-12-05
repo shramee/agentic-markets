@@ -8,6 +8,7 @@ import { validLabel } from '@/lib/shared/names';
 import type { MistReceive, Review } from '@/lib/shared/receive';
 import { AddressLink, TxLink } from './Links';
 import { useToken } from './format';
+import { RelayFee, useRelayQuote } from './RelayFee';
 
 interface Resolved {
   name: string;
@@ -19,7 +20,7 @@ interface Resolved {
 
 export function PayEns() {
   const t = useToken();
-  const { api, payPrivately, shielded, task, config } = useMist();
+  const { api, payPrivately, shielded, task, config, unlocked } = useMist();
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<Resolved | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -47,9 +48,13 @@ export function PayEns() {
     units = toUnits(amount || '0', t.decimals);
   } catch {}
 
+  // A private payment withdraws only the relay fee from MIST: the payment itself stays a note.
+  const fee = useRelayQuote(null, '0', unlocked && !!target?.mistReceive && !paid);
+  const maxIn = fee.quote ? BigInt(fee.quote.order.maxIn) : 0n;
+
   const pay = async () => {
-    if (!target?.mistReceive) return;
-    const tx = await payPrivately(target.name, target.mistReceive, units);
+    if (!target?.mistReceive || !fee.quote) return;
+    const tx = await payPrivately(target.name, target.mistReceive, units, fee.quote);
     if (tx) setPaid(tx);
   };
 
@@ -110,10 +115,11 @@ export function PayEns() {
                     <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
                     <span>{t.symbol}</span>
                   </div>
-                  <button className="btn coral" onClick={pay} disabled={!!task || units <= 0n || units > shielded}>
+                  <button className="btn coral" onClick={pay} disabled={!!task || units <= 0n || units + maxIn > shielded || !fee.quote}>
                     Pay privately
                   </button>
                 </div>
+                <RelayFee {...fee} />
                 <span className="faint" style={{ fontSize: 13 }}>
                   From your shielded {t.format(shielded)} {t.symbol}. The chain sees a spend, not who it paid.
                 </span>

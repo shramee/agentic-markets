@@ -43,13 +43,27 @@ export function deliver(name: string, envelope: unknown) {
   db().prepare('INSERT INTO inbox (ens_name, envelope, created_at) VALUES (?, ?, ?)').run(name.toLowerCase(), JSON.stringify(envelope), now());
 }
 
+/** Runs a write the agent signs, naming an empty gas tank as the reason it fails. */
+async function withGas<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (/insufficient (funds|balance)|INSUFFICIENT_PAYER_BALANCE/i.test((e as Error).message)) {
+      throw new PolicyError(`The agent is out of ${env().nativeSymbol} for gas: its owner tops it up from the console.`, 0);
+    }
+    throw e;
+  }
+}
+
 /** A token transfer signed by the agent's key; returns the tx hash. */
 async function transferFrom(agent: AgentRow, to: string, amount: number): Promise<Hex> {
   const account = privateKeyToAccount(agentKey(agent));
-  const sent = await sendFrom(account, {
-    to: env().book.token,
-    data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(to), BigInt(amount)] }),
-  });
+  const sent = await withGas(() =>
+    sendFrom(account, {
+      to: env().book.token,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(to), BigInt(amount)] }),
+    }),
+  );
   return sent.receipt.transactionHash;
 }
 
@@ -101,7 +115,7 @@ export const PaymentService = {
         if (functionName === 'deposit') txHash = receipt.transactionHash;
       },
     });
-    const note = await client.deposit({ reserve: e.book.reserve, id: ownerName(r.owner), amount: BigInt(amount), blinding: rand() });
+    const note = await withGas(() => client.deposit({ reserve: e.book.reserve, id: ownerName(r.owner), amount: BigInt(amount), blinding: rand() }));
     const opening: NoteOpening = { reserve: note.reserve, amount: note.amount.toString(), blinding: note.blinding, hash: note.hash!, txIndex: note.txIndex };
     deliver(target.name, await seal(r.inbox, opening));
     AgentService.recordSpend(AgentService.get(agent.id)!, 'private_pay', target.name, amount, txHash);
