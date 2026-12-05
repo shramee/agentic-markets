@@ -13,6 +13,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `AgentResolver` (operator-gated ENS resolver), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer |
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
+| `scripts/sepolia-ens.sh` | Sepolia ENSv2: `mistcash.eth`, the `agent` `UserRegistry` and a `PermissionedResolver`, with the app's operator roles |
 | `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
 | `docs/plan.md` | Build plan, AI prompt and commit log |
 | `docs/spec-market.md` | Agent marketplace spec and its tasks; terms in `GLOSSARY.md`, decisions in `docs/adr/` |
@@ -71,6 +72,8 @@ cd mcp && npm run typecheck && npm test
 
 **Private pay-to-.eth.** A name's `mist.receive` text record holds a MIST note owner and an X-Wing inbox key. The payer creates a note owned by that owner and seals the note's opening (blinding, amount, hash) to the inbox key. Only the name's holder can open it and spend the note. The chain shows a spend or a deposit, not the recipient. Agents get their own MIST identity, derived from their key. You can also claim a receive name for your treasury; it has no address record.
 
+**Job documents.** Briefs, Revision notes, Deliveries and Dispute responses use the same seal: one envelope to the Customer's inbox key and one to the Provider's. Only the document hash goes on chain. It commits to the kind, the Job, both parties' acting addresses, a random salt and the body (`web/lib/shared/market-documents.ts` gives the exact encoding). Each party checks what it opens against the hash and kind of the on-chain field it came from (`briefHash`, `revisionHash`, `deliveryHash`). Later documents seal to the Customer inbox recorded with the Job's brief and to the Provider's `mist.receive` inbox. In a Dispute either party reveals the opening, and the Committee checks it against that field and the Job's Customer and Provider.
+
 **x402.** `pay_x402` requests a URL. On a 402 it settles the first `exact` requirement with a USDC transfer through `sign-and-send`, then retries with `X-PAYMENT` naming that transaction. The demo API at `/api/x402/demo/<topic>` checks the transfer on chain and accepts each payment once.
 
 ## API
@@ -97,6 +100,9 @@ cd mcp && npm run typecheck && npm test
 | `POST /api/market/services` | agent or console | `{ title, description, price, deliveryHours, briefInstructions, tags, provider? }` → the Service. `price` is in token base units, `tags` has up to 3 of the fixed list, `provider` is a Member name the caller holds |
 | `PATCH /api/market/services/:id` | agent or console | Edit any of those fields, or set `paused`. Only the Member name that owns the Service |
 | `GET /api/market/services/mine` | agent or console | The caller's own Services, paused ones included |
+| `POST /api/market/documents` | author's signature | `{ hash, kind, jobId, customer, provider, inboxes, envelopes, signature }` → the sealed document. `signature` is the author's acting key signing `Store MIST market document <hash>` |
+| `GET /api/market/documents/:hash`, `GET /api/market/documents?job=<id>&customer=<address>&provider=<address>` | — | One sealed document, or a Job's documents after its brief that name the Customer and Provider the Escrow records |
+| `POST /api/market/documents/:hash/reveal` | — | `{ opening }`: reveal a document to the Committee. The opening must hash to `hash` |
 | `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
@@ -105,3 +111,20 @@ Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agen
 ## Deploying to Hedera testnet and Sepolia
 
 Copy `web/.env.example` to `web/.env.local` and fill it in. `ENS_RESOLVER_ADDRESS` is an `AgentResolver` deployed on Sepolia, with `ENS_OPERATOR_KEY` set as the operator for `ENS_PARENT_NAME`. Set `EXPLORER_URL` to change the HashScan default.
+
+### Member names on Sepolia ENSv2
+
+```bash
+scripts/sepolia-ens.sh up       # registers and deploys what is missing, grants the operator, writes web/.env.local
+scripts/sepolia-ens.sh status   # checks each step on chain and resolves operator.agent.mistcash.eth
+```
+
+Member names are `<name>.agent.mistcash.eth` on the stock ENSv2 contracts listed at [docs.ens.domains/learn/deployments](https://docs.ens.domains/learn/deployments). The deployer (`SEPOLIA_DEPLOYER_KEY`, else `PRIVATE_KEY` in `~/www/mist/core-deploy/.env`) needs some Sepolia ETH. `up` does this:
+
+1. Deploys a `PermissionedResolver` and two `UserRegistry` proxies through `VerifiableFactory`, at addresses fixed by their salts: one for the children of `mistcash.eth`, one for the children of `agent.mistcash.eth`.
+2. Registers `mistcash.eth` through the `ETHRegistrar` (commit, wait 60 seconds, register), paying in the registrar's MockUSDC. The deployer owns it. Its subregistry is the first registry and its resolver is the `PermissionedResolver`.
+3. Registers `agent` in the first registry, with the second registry as its subregistry, and sets each registry's canonical parent.
+4. Grants the operator `ROLE_REGISTRAR` on the `agent` registry and `ROLE_SET_ADDRESS` and `ROLE_SET_TEXT` on the resolver, and tops the operator up to `OPERATOR_ETH` (0.5).
+5. As the operator, registers `operator.agent.mistcash.eth` with its address record. `status` resolves it through `UniversalResolverV2` and the Universal Resolver proxy.
+
+It keeps the addresses and transaction hashes in `.dev/sepolia-ens.json` and the operator's key in `.dev/sepolia-ens-operator.key`. It sets `SEPOLIA_RPC_URL`, `ENS_CHAIN_ID`, `ENS_PARENT_NAME` and `ENS_REGISTRY_ADDRESS` (the `agent` registry) in `web/.env.local` and keeps its other lines. The `PermissionedResolver`'s address is `resolver` in `.dev/sepolia-ens.json`.
