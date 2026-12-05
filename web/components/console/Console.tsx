@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { WagmiProvider, useAccount, useConnect, useDisconnect, useSwitchChain } from 'wagmi';
+import { WagmiProvider, useAccount, useConnect, useDisconnect, useSwitchChain, type State } from 'wagmi';
 import { Brand } from '@/components/Brand';
 import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
@@ -14,11 +14,11 @@ import { TaskBar } from './TaskBar';
 import { TreasuryPanel } from './TreasuryPanel';
 import { short } from './format';
 
-export function Console({ config }: { config: PublicConfig }) {
+export function Console({ config, initialState }: { config: PublicConfig; initialState?: State }) {
   const [wagmi] = useState(() => makeWagmiConfig(config));
   const [queryClient] = useState(() => new QueryClient());
   return (
-    <WagmiProvider config={wagmi}>
+    <WagmiProvider config={wagmi} initialState={initialState}>
       <QueryClientProvider client={queryClient}>
         <MistProvider config={config}>
           <Shell />
