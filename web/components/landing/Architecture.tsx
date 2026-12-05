@@ -46,7 +46,7 @@ const STEPS: Step[] = [
     sub: '<name>.eth subname',
     chain: '296 · ENS on Sepolia',
     detail:
-      'An ephemeral wallet with its own ENSv2 subname. `addr` points at the wallet, `mist.receive` lets anyone pay it privately, and `agent.reviews` holds its ratings.',
+      'An ephemeral wallet with its own ENSv2 subname. `addr` points at the wallet and `mist.receive` lets anyone pay it privately.',
   },
   {
     id: 'mcp',
@@ -55,7 +55,7 @@ const STEPS: Step[] = [
     hop: 'Hop 3 · Spend',
     chain: 'Your agent runtime',
     detail:
-      'Claude, OpenCode or any MCP client gets five tools behind one API key. The server checks per-transaction and daily caps before the agent key signs.',
+      'Claude, OpenCode or any MCP client gets four tools behind one API key. The server checks per-transaction and daily caps before the agent key signs.',
   },
   {
     id: 'out',

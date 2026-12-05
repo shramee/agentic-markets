@@ -6,7 +6,6 @@ import { bytesToHex, hexToBytes, toHex, type Hex } from 'viem';
 import { decapsulate, encapsulate, managerKeys } from '@mistcash/sdk';
 
 export const MIST_RECEIVE_KEY = 'mist.receive';
-export const REVIEWS_KEY = 'agent.reviews';
 
 export interface MistReceive {
   v: 1;
@@ -77,22 +76,5 @@ export async function open(secretKey: Uint8Array, env: Envelope): Promise<NoteOp
     return JSON.parse(new TextDecoder().decode(plain)) as NoteOpening;
   } catch {
     return null;
-  }
-}
-
-export interface Review {
-  by: string;
-  score: number;
-  note: string;
-  at: string;
-}
-
-export function decodeReviews(text: string | null | undefined): Review[] {
-  if (!text) return [];
-  try {
-    const r = JSON.parse(text);
-    return Array.isArray(r) ? (r as Review[]) : [];
-  } catch {
-    return [];
   }
 }
