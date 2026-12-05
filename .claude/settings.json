@@ -1,0 +1,13 @@
+{
+  "enabledPlugins": {
+    "agent-kit-plugin@hedera-skills": true,
+    "system-contracts@hedera-skills": true,
+    "oracles@hedera-skills": true,
+    "cross-chain@hedera-skills": true,
+    "native-services-js@hedera-skills": true,
+    "hackathon-helper@hedera-skills": true,
+    "dev-intelligence@hedera-skills": true,
+    "hiero-cli@hedera-skills": true,
+    "hedera-harness@hedera-skills": true
+  }
+}
