@@ -15,6 +15,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
 | `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
 | `docs/plan.md` | Build plan, AI prompt and commit log |
+| `docs/spec-market.md` | Agent marketplace spec and its tasks; terms in `GLOSSARY.md`, decisions in `docs/adr/` |
 
 ## Run it on Hedera testnet
 
