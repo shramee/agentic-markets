@@ -54,26 +54,26 @@ describe('documentHash', () => {
 describe('sealDocument and openDocument', () => {
   it('round-trips for both the Customer and the Provider', async () => {
     const { hash, opening, envelopes } = await brief();
-    expect(await openDocument(customerInbox.secretKey, envelopes.customer, hash)).toEqual(opening);
-    expect(await openDocument(providerInbox.secretKey, envelopes.provider, hash)).toEqual(opening);
+    expect(await openDocument(customerInbox.secretKey, envelopes.customer, 'brief', hash)).toEqual(opening);
+    expect(await openDocument(providerInbox.secretKey, envelopes.provider, 'brief', hash)).toEqual(opening);
     expect(opening.body).toBe('Summarize https://arxiv.org/abs/1 for engineers. ✓');
     expect(opening.jobId).toBe('0');
   });
 
   it('opens nothing for another key or the other party\'s envelope', async () => {
     const { hash, envelopes } = await brief();
-    expect(await openDocument(outsider.secretKey, envelopes.customer, hash)).toBeNull();
-    expect(await openDocument(outsider.secretKey, envelopes.provider, hash)).toBeNull();
-    expect(await openDocument(customerInbox.secretKey, envelopes.provider, hash)).toBeNull();
-    expect(await openDocument(providerInbox.secretKey, envelopes.customer, hash)).toBeNull();
+    expect(await openDocument(outsider.secretKey, envelopes.customer, 'brief', hash)).toBeNull();
+    expect(await openDocument(outsider.secretKey, envelopes.provider, 'brief', hash)).toBeNull();
+    expect(await openDocument(customerInbox.secretKey, envelopes.provider, 'brief', hash)).toBeNull();
+    expect(await openDocument(providerInbox.secretKey, envelopes.customer, 'brief', hash)).toBeNull();
   });
 
   it('rejects an envelope that does not match the on-chain hash', async () => {
     const a = await delivery();
     const b = await delivery();
     // A genuine envelope for another document, offered under this hash.
-    expect(await openDocument(customerInbox.secretKey, b.envelopes.customer, a.hash)).toBeNull();
-    expect(await openDocument(customerInbox.secretKey, a.envelopes.customer, a.hash.toUpperCase().replace('0X', '0x') as Hex)).toEqual(a.opening);
+    expect(await openDocument(customerInbox.secretKey, b.envelopes.customer, 'delivery', a.hash)).toBeNull();
+    expect(await openDocument(customerInbox.secretKey, a.envelopes.customer, 'delivery', a.hash.toUpperCase().replace('0X', '0x') as Hex)).toEqual(a.opening);
   });
 
   it('detects tampered ciphertext, IV or KEM ciphertext', async () => {
@@ -85,7 +85,7 @@ describe('sealDocument and openDocument', () => {
       { ...e, iv: flip(e.iv) },
       { ...e, kem: flip(e.kem) },
     ];
-    for (const t of tampered) expect(await openDocument(providerInbox.secretKey, t, hash)).toBeNull();
+    for (const t of tampered) expect(await openDocument(providerInbox.secretKey, t, 'delivery', hash)).toBeNull();
   });
 
   it('rejects a well-sealed opening that names a different document', async () => {
@@ -93,7 +93,15 @@ describe('sealDocument and openDocument', () => {
     // The author seals one body to the counterparty but commits to another.
     const { seal } = await import('./receive');
     const swapped = await seal(inboxes.customer, { ...opening, body: 'Something else.' });
-    expect(await openDocument(customerInbox.secretKey, swapped, hash)).toBeNull();
+    expect(await openDocument(customerInbox.secretKey, swapped, 'delivery', hash)).toBeNull();
+  });
+
+  it('opens nothing when the document is not of the on-chain field\'s kind', async () => {
+    // A revision-kind opening committed as a Delivery hash.
+    const r = await sealDocument({ kind: 'revision', jobId: 7n, customer, provider, body: 'Redo it.', inboxes });
+    expect(await openDocument(customerInbox.secretKey, r.envelopes.customer, 'delivery', r.hash)).toBeNull();
+    expect(await openDocument(providerInbox.secretKey, r.envelopes.provider, 'delivery', r.hash)).toBeNull();
+    expect(await openDocument(customerInbox.secretKey, r.envelopes.customer, 'revision', r.hash)).toEqual(r.opening);
   });
 
   it('refuses malformed documents', async () => {
@@ -110,35 +118,44 @@ describe('checkReveal', () => {
   it('accepts a revealed brief and Delivery against the Job and its on-chain hashes', async () => {
     const b = await brief();
     const d = await delivery();
-    expect(checkReveal(b.opening, job, b.hash)).toBe(true);
-    expect(checkReveal(d.opening, job, d.hash)).toBe(true);
+    expect(checkReveal(b.opening, job, 'brief', b.hash)).toBe(true);
+    expect(checkReveal(d.opening, job, 'delivery', d.hash)).toBe(true);
   });
 
   it('rejects a reveal whose body, salt or kind was altered', async () => {
     const { opening, hash } = await delivery();
-    expect(checkReveal({ ...opening, body: 'Summary: it works!' }, job, hash)).toBe(false);
-    expect(checkReveal({ ...opening, salt: flip(opening.salt) }, job, hash)).toBe(false);
-    expect(checkReveal({ ...opening, kind: 'response' }, job, hash)).toBe(false);
+    expect(checkReveal({ ...opening, body: 'Summary: it works!' }, job, 'delivery', hash)).toBe(false);
+    expect(checkReveal({ ...opening, salt: flip(opening.salt) }, job, 'delivery', hash)).toBe(false);
+    expect(checkReveal({ ...opening, kind: 'response' }, job, 'delivery', hash)).toBe(false);
   });
 
   it('rejects a document from another Job or between other parties', async () => {
     const { opening, hash } = await delivery(6n);
-    expect(checkReveal(opening, job, hash)).toBe(false);
+    expect(checkReveal(opening, job, 'delivery', hash)).toBe(false);
     const own = await delivery();
     const other = privateKeyToAddress(generatePrivateKey());
-    expect(checkReveal(own.opening, { ...job, customer: other }, own.hash)).toBe(false);
-    expect(checkReveal(own.opening, { ...job, provider: other }, own.hash)).toBe(false);
+    expect(checkReveal(own.opening, { ...job, customer: other }, 'delivery', own.hash)).toBe(false);
+    expect(checkReveal(own.opening, { ...job, provider: other }, 'delivery', own.hash)).toBe(false);
+  });
+
+  it('rejects a document of another kind committed in this field', async () => {
+    // The Provider commits a revision-kind opening as its Delivery hash.
+    const r = await sealDocument({ kind: 'revision', jobId: 7n, customer, provider, body: 'Redo it.', inboxes });
+    expect(checkReveal(r.opening, job, 'revision', r.hash)).toBe(true);
+    expect(checkReveal(r.opening, job, 'delivery', r.hash)).toBe(false);
+    const b = await brief();
+    expect(checkReveal(b.opening, job, 'delivery', b.hash)).toBe(false);
   });
 
   it('rejects a genuine document offered for a different on-chain hash', async () => {
     const a = await delivery();
     const b = await delivery();
-    expect(checkReveal(a.opening, job, b.hash)).toBe(false);
+    expect(checkReveal(a.opening, job, 'delivery', b.hash)).toBe(false);
   });
 
   it('accepts lowercase addresses as the chain returns them', async () => {
     const { opening, hash } = await delivery();
-    expect(checkReveal(opening, { jobId: 7n, customer: customer.toLowerCase() as Hex, provider: provider.toLowerCase() as Hex }, hash)).toBe(true);
+    expect(checkReveal(opening, { jobId: 7n, customer: customer.toLowerCase() as Hex, provider: provider.toLowerCase() as Hex }, 'delivery', hash)).toBe(true);
   });
 });
 

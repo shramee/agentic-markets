@@ -126,25 +126,28 @@ export async function sealDocument(d: {
 }
 
 /**
- * Opens an envelope with a party's inbox secret key. Returns the opening only
- * when it decrypts, is well formed and hashes to `expectedHash` (the on-chain
- * hash); null otherwise.
+ * Opens an envelope with a party's inbox secret key. `kind` and `expectedHash`
+ * come from the on-chain field the hash was read from (`briefHash`,
+ * `revisionHash`, `deliveryHash` or the response hash). Returns the opening
+ * only when it decrypts, is well formed, is of that kind and hashes to
+ * `expectedHash`; null otherwise.
  */
-export async function openDocument(secretKey: Uint8Array, envelope: Envelope, expectedHash: Hex): Promise<DocumentOpening | null> {
+export async function openDocument(secretKey: Uint8Array, envelope: Envelope, kind: DocumentKind, expectedHash: Hex): Promise<DocumentOpening | null> {
   const checked = validateOpening(await open<DocumentOpening>(secretKey, envelope));
-  if ('error' in checked) return null;
+  if ('error' in checked || checked.opening.kind !== kind) return null;
   return documentHash(checked.opening) === expectedHash.toLowerCase() ? checked.opening : null;
 }
 
 /**
- * The Committee's check of a revealed opening: it hashes to the hash the Escrow
- * recorded, and names this Job's Customer and Provider (and the Job itself,
- * unless it is the brief).
+ * The Committee's check of a revealed opening: it is of the `kind` the on-chain
+ * field holds, hashes to the hash the Escrow recorded there, and names this
+ * Job's Customer and Provider (and the Job itself, unless it is the brief).
  */
-export function checkReveal(opening: DocumentOpening, job: JobParties, onchainHash: Hex): boolean {
+export function checkReveal(opening: DocumentOpening, job: JobParties, kind: DocumentKind, onchainHash: Hex): boolean {
   const checked = validateOpening(opening);
   if ('error' in checked) return false;
   const o = checked.opening;
+  if (o.kind !== kind) return false;
   if (o.kind !== 'brief' && BigInt(o.jobId) !== job.jobId) return false;
   if (o.customer !== getAddress(job.customer) || o.provider !== getAddress(job.provider)) return false;
   return documentHash(o) === onchainHash.toLowerCase();
@@ -162,7 +165,11 @@ export interface JobDocumentView {
   customer: Address;
   provider: Address;
   author: Party;
-  /** Each party's inbox public key, which later documents on the Job seal to. */
+  /**
+   * The inbox public keys the author sealed to. Later documents on a Job seal
+   * to the Customer's inbox from the brief found by the Job's on-chain
+   * `briefHash`, and to the Provider's from their Member name's `mist.receive`.
+   */
   inboxes: Record<Party, Hex>;
   envelopes: Record<Party, Envelope>;
   /** True once a party has revealed the opening to the Committee. */

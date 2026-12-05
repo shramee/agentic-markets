@@ -3,7 +3,7 @@
 // opening to the Committee; a reveal is accepted only when it hashes to the
 // stored document's hash.
 import 'server-only';
-import { recoverMessageAddress, type Hex } from 'viem';
+import { getAddress, isAddress, recoverMessageAddress, type Hex } from 'viem';
 import {
   AUTHOR,
   MAX_BODY_BYTES,
@@ -97,10 +97,21 @@ export const MarketDocuments = {
     return r && view(r);
   },
 
-  /** The documents on a Job after its brief, oldest first. A brief is found by the hash the Job records. */
-  forJob(jobId: string): JobDocumentView[] {
-    if (!/^[1-9][0-9]{0,77}$/.test(jobId)) throw new MarketError(400, 'job is a decimal Job id.');
-    return (db().prepare('SELECT * FROM job_documents WHERE job_id = ? ORDER BY created_at, rowid').all(jobId) as unknown as JobDocumentRow[]).map(view);
+  /**
+   * The documents on a Job after its brief, oldest first: only those naming the
+   * Job's Customer and Provider as the caller reads them from the Escrow. A
+   * brief is found by the hash the Job records.
+   */
+  forJob(jobId: string, customer: unknown, provider: unknown): JobDocumentView[] {
+    if (typeof jobId !== 'string' || !/^[1-9][0-9]{0,77}$/.test(jobId)) throw new MarketError(400, 'job is a decimal Job id.');
+    if (typeof customer !== 'string' || !isAddress(customer) || typeof provider !== 'string' || !isAddress(provider)) {
+      throw new MarketError(400, "customer and provider are the Job's addresses.");
+    }
+    return (
+      db()
+        .prepare('SELECT * FROM job_documents WHERE job_id = ? AND customer = ? AND provider = ? ORDER BY created_at, rowid')
+        .all(jobId, getAddress(customer), getAddress(provider)) as unknown as JobDocumentRow[]
+    ).map(view);
   },
 
   /**
@@ -112,7 +123,11 @@ export const MarketDocuments = {
     if (!current) throw new MarketError(404, 'No such document.');
     const checked = validateOpening(input);
     if ('error' in checked) throw new MarketError(400, checked.error);
-    if (documentHash(checked.opening) !== current.hash) throw new MarketError(400, 'The opening does not match the document hash.');
+    const o = checked.opening;
+    if (o.kind !== current.kind || o.jobId !== current.job_id || o.customer !== current.customer || o.provider !== current.provider) {
+      throw new MarketError(400, "The opening's kind, Job or parties differ from the stored document's.");
+    }
+    if (documentHash(o) !== current.hash) throw new MarketError(400, 'The opening does not match the document hash.');
     db().prepare('UPDATE job_documents SET revealed = ?, revealed_at = ? WHERE hash = ?').run(JSON.stringify(checked.opening), now(), current.hash);
     return view(row(current.hash)!);
   },

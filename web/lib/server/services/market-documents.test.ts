@@ -46,17 +46,20 @@ describe('MarketDocuments store', () => {
     const stored = await MarketDocuments.store(await request(sealed));
     expect(stored).toMatchObject({ hash: sealed.hash, kind: 'brief', jobId: '0', author: 'customer', revealed: false, inboxes });
     const fetched = MarketDocuments.get(sealed.hash)!;
-    expect(await openDocument(keys.customer.secretKey, fetched.envelopes.customer, sealed.hash)).toEqual(sealed.opening);
-    expect(await openDocument(keys.provider.secretKey, fetched.envelopes.provider, sealed.hash)).toEqual(sealed.opening);
+    expect(await openDocument(keys.customer.secretKey, fetched.envelopes.customer, 'brief', sealed.hash)).toEqual(sealed.opening);
+    expect(await openDocument(keys.provider.secretKey, fetched.envelopes.provider, 'brief', sealed.hash)).toEqual(sealed.opening);
   });
 
-  it('lets the Provider seal a Delivery to the inbox keys its brief recorded', async () => {
-    const brief = await MarketDocuments.store(await request(await seal('brief', 'Write a haiku.')));
-    const sealed = await sealDocument({ kind: 'delivery', jobId: 4n, customer: customer.address, provider: provider.address, body: 'Old pond / frog', inboxes: brief.inboxes });
+  it('lets the Provider seal a Delivery to the Customer inbox its brief recorded', async () => {
+    const sealedBrief = await seal('brief', 'Write a haiku.');
+    await MarketDocuments.store(await request(sealedBrief));
+    // The Provider finds the brief by the Job's on-chain briefHash.
+    const brief = MarketDocuments.get(sealedBrief.hash)!;
+    const sealed = await sealDocument({ kind: 'delivery', jobId: 4n, customer: customer.address, provider: provider.address, body: 'Old pond / frog', inboxes: { customer: brief.inboxes.customer, provider: inboxes.provider } });
     await MarketDocuments.store(await request(sealed));
-    const [doc] = MarketDocuments.forJob('4');
+    const [doc] = MarketDocuments.forJob('4', customer.address, provider.address);
     expect(doc.author).toBe('provider');
-    expect((await openDocument(keys.customer.secretKey, doc.envelopes.customer, doc.hash))?.body).toBe('Old pond / frog');
+    expect((await openDocument(keys.customer.secretKey, doc.envelopes.customer, 'delivery', doc.hash))?.body).toBe('Old pond / frog');
   });
 
   it('needs the author\'s signature', async () => {
@@ -99,12 +102,12 @@ describe('MarketDocuments reveal', () => {
     const sealed = await seal('delivery', 'Here is the report.');
     const stored = await MarketDocuments.store(await request(sealed));
     // The Customer opens their envelope and reveals it.
-    const opening = (await openDocument(keys.customer.secretKey, stored.envelopes.customer, stored.hash))!;
+    const opening = (await openDocument(keys.customer.secretKey, stored.envelopes.customer, 'delivery', stored.hash))!;
     expect(MarketDocuments.reveal(stored.hash, opening).revealed).toBe(true);
     const revealed = MarketDocuments.revealed(stored.hash)!;
-    expect(checkReveal(revealed, { jobId: 4n, customer: customer.address, provider: provider.address }, stored.hash)).toBe(true);
+    expect(checkReveal(revealed, { jobId: 4n, customer: customer.address, provider: provider.address }, 'delivery', stored.hash)).toBe(true);
     // The Provider's reveal of the same document matches too.
-    const fromProvider = (await openDocument(keys.provider.secretKey, stored.envelopes.provider, stored.hash))!;
+    const fromProvider = (await openDocument(keys.provider.secretKey, stored.envelopes.provider, 'delivery', stored.hash))!;
     expect(MarketDocuments.reveal(stored.hash, fromProvider).revealed).toBe(true);
   });
 
@@ -119,6 +122,20 @@ describe('MarketDocuments reveal', () => {
     expect(MarketDocuments.revealed(sealed.hash)).toBeNull();
     expect(MarketDocuments.get(sealed.hash)!.revealed).toBe(false);
   });
+
+  it('refuses an opening whose kind, Job or parties differ from the stored row', async () => {
+    // A Job 9 Revision, stored as if it were on Job 7: its hash still matches its own opening.
+    const sealed = await sealDocument({ kind: 'revision', jobId: 9n, customer: customer.address, provider: provider.address, body: 'Redo it.', inboxes });
+    const r = await request(sealed);
+    await MarketDocuments.store({ ...r, jobId: '7' });
+    expect((await fails(() => MarketDocuments.reveal(sealed.hash, sealed.opening))).status).toBe(400);
+    for (const stored of [{ kind: 'brief', jobId: '0' }, { customer: outsider.address, signature: await outsider.signMessage({ message: storeMessage(sealed.hash) }) }, { provider: outsider.address }]) {
+      db().exec('DELETE FROM job_documents');
+      await MarketDocuments.store({ ...r, ...stored });
+      expect((await fails(() => MarketDocuments.reveal(sealed.hash, sealed.opening))).status).toBe(400);
+    }
+    expect(MarketDocuments.revealed(sealed.hash)).toBeNull();
+  });
 });
 
 describe('MarketDocuments forJob', () => {
@@ -127,7 +144,20 @@ describe('MarketDocuments forJob', () => {
     const d = await MarketDocuments.store(await request(await seal('delivery', 'First.')));
     const r = await MarketDocuments.store(await request(await seal('revision', 'Again.')));
     await MarketDocuments.store(await request(await seal('delivery', 'Elsewhere.', 9n)));
-    expect(MarketDocuments.forJob('4').map((x) => x.hash)).toEqual([d.hash, r.hash]);
-    expect((await fails(() => MarketDocuments.forJob('0'))).status).toBe(400);
+    expect(MarketDocuments.forJob('4', customer.address, provider.address).map((x) => x.hash)).toEqual([d.hash, r.hash]);
+    expect(MarketDocuments.forJob('4', customer.address.toLowerCase(), provider.address.toLowerCase()).map((x) => x.hash)).toEqual([d.hash, r.hash]);
+    expect((await fails(() => MarketDocuments.forJob('0', customer.address, provider.address))).status).toBe(400);
+    expect((await fails(() => MarketDocuments.forJob('4', null, provider.address))).status).toBe(400);
+    expect((await fails(() => MarketDocuments.forJob('4', customer.address, 'bob'))).status).toBe(400);
+  });
+
+  it('leaves out a row naming another Provider, so no one seals to an outsider\'s inbox', async () => {
+    const real = await MarketDocuments.store(await request(await seal('delivery', 'Real.')));
+    // An outsider stores a "Delivery" on Job 4 naming the real Customer, itself as Provider, and its own inbox for both.
+    const outsiderInbox = bytesToHex(inboxKeys(generatePrivateKey()).publicKey);
+    const fake = await sealDocument({ kind: 'delivery', jobId: 4n, customer: customer.address, provider: outsider.address, body: 'Fake.', inboxes: { customer: outsiderInbox, provider: outsiderInbox } });
+    await MarketDocuments.store(storeRequest(fake, { customer: outsiderInbox, provider: outsiderInbox }, await outsider.signMessage({ message: storeMessage(fake.hash) })) as unknown as Record<string, unknown>);
+    expect(MarketDocuments.forJob('4', customer.address, provider.address).map((x) => x.hash)).toEqual([real.hash]);
+    expect(MarketDocuments.forJob('4', customer.address, outsider.address).map((x) => x.hash)).toEqual([fake.hash]);
   });
 });
