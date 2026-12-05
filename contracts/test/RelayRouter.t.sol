@@ -30,7 +30,6 @@ contract RelayRouterTest is Test {
   RelayRouter router;
   address relayer = makeAddr("relayer");
   address agent = makeAddr("agent");
-  uint256 nullifier;
 
   function setUp() public {
     usdc = new TestUSDC();
@@ -51,75 +50,84 @@ contract RelayRouterTest is Test {
     );
   }
 
-  function order(address recipient, uint256 fee, uint256 gas, uint256 maxIn) internal view returns (RelayRouter.Order memory) {
-    return RelayRouter.Order({recipient: recipient, relayer: relayer, fee: fee, gas: gas, maxIn: maxIn, deadline: block.timestamp + 60});
+  struct Terms {
+    uint256 swapToFeeAmount;
+    uint256 relayerFee;
+    address finalRecipient;
   }
 
-  function spend(uint256 amount, address to, RelayRouter.Order memory o) internal view returns (uint256[14] memory input) {
-    input[0] = nullifier + 1;
+  function spend(uint256 amount, address to, Terms memory t) internal view returns (uint256[14] memory input) {
+    input[0] = 1;
     input[6] = amount;
     input[7] = uint256(uint160(address(usdc)));
     input[9] = uint256(uint160(to));
-    input[10] = router.payload(o);
+    input[10] = router.payload(t.swapToFeeAmount, t.relayerFee, t.finalRecipient);
   }
 
-  function relay(uint256 amount, RelayRouter.Order memory o) internal {
+  function relay(uint256[14] memory input, Terms memory t) internal {
     uint256[8] memory proof;
-    router.relay(proof, spend(amount, address(router), o), new uint256[](0), o);
+    vm.prank(relayer);
+    router.relay(proof, input, new uint256[](0), t.swapToFeeAmount, t.relayerFee, t.finalRecipient);
   }
 
-  function test_fundsAgentPaysRelayerAndGas() public {
-    RelayRouter.Order memory o = order(agent, 0.5 ether, 2 ether, 1e6);
-    relay(10e6, o);
-    assertEq(relayer.balance, 0.5 ether);
-    assertEq(agent.balance, 2 ether);
-    uint256 swapped = 10e6 - usdc.balanceOf(agent);
-    assertGt(swapped, 0.5e6); // 2.5 native at ~0.2 plus the pool fee
-    assertLe(swapped, 1e6);
+  function test_withdrawalPaysRelayerAndRecipient() public {
+    Terms memory t = Terms(1e6, 3 ether, agent);
+    relay(spend(10e6, address(router), t), t);
+    assertEq(relayer.balance, 3 ether);
+    // 1 USDC buys ~4 native in this shallow pool: what is left after the fee is the agent's gas.
+    assertGt(agent.balance, 0.5 ether);
+    assertLt(agent.balance, 2 ether);
+    assertEq(usdc.balanceOf(agent), 9e6);
     assertEq(usdc.balanceOf(address(router)), 0);
     assertEq(address(router).balance, 0);
   }
 
-  function test_feeOnlySpendLeavesRestToRelayer() public {
-    RelayRouter.Order memory o = order(address(0), 0.5 ether, 0, 0.2e6);
-    relay(0.2e6, o);
-    assertEq(relayer.balance, 0.5 ether);
-    assertGt(usdc.balanceOf(relayer), 0); // the unswapped part of maxIn
-    assertEq(usdc.balanceOf(address(router)), 0);
+  function test_noSwapSendsAllToRecipient() public {
+    Terms memory t = Terms(0, 0, agent);
+    relay(spend(10e6, address(router), t), t);
+    assertEq(usdc.balanceOf(agent), 10e6);
+    assertEq(agent.balance, 0);
   }
 
-  function test_rejectsChangedOrder() public {
-    RelayRouter.Order memory o = order(agent, 0.5 ether, 2 ether, 1e6);
+  function test_rejectsChangedTerms() public {
+    Terms memory t = Terms(1e6, 3 ether, agent);
+    uint256[14] memory input = spend(10e6, address(router), t);
+    t.relayerFee = 4 ether;
     uint256[8] memory proof;
-    uint256[14] memory input = spend(10e6, address(router), o);
-    o.fee = 5 ether;
     vm.expectRevert(RelayRouter.WrongPayload.selector);
-    router.relay(proof, input, new uint256[](0), o);
+    router.relay(proof, input, new uint256[](0), t.swapToFeeAmount, t.relayerFee, t.finalRecipient);
   }
 
   function test_rejectsWithdrawalElsewhere() public {
-    RelayRouter.Order memory o = order(agent, 0.5 ether, 0, 1e6);
+    Terms memory t = Terms(1e6, 3 ether, agent);
+    uint256[14] memory input = spend(10e6, agent, t);
     uint256[8] memory proof;
-    uint256[14] memory input = spend(10e6, agent, o);
     vm.expectRevert(RelayRouter.WrongWithdrawal.selector);
-    router.relay(proof, input, new uint256[](0), o);
+    router.relay(proof, input, new uint256[](0), t.swapToFeeAmount, t.relayerFee, t.finalRecipient);
   }
 
-  function test_rejectsExpired() public {
-    RelayRouter.Order memory o = order(agent, 0.5 ether, 0, 1e6);
+  function test_rejectsSwapAboveWithdrawal() public {
+    Terms memory t = Terms(11e6, 3 ether, agent);
+    uint256[14] memory input = spend(10e6, address(router), t);
     uint256[8] memory proof;
-    uint256[14] memory input = spend(10e6, address(router), o);
-    vm.warp(o.deadline + 1);
-    vm.expectRevert(RelayRouter.Expired.selector);
-    router.relay(proof, input, new uint256[](0), o);
+    vm.expectRevert(RelayRouter.WrongWithdrawal.selector);
+    router.relay(proof, input, new uint256[](0), t.swapToFeeAmount, t.relayerFee, t.finalRecipient);
   }
 
-  function test_rejectsSwapAboveMaxIn() public {
-    RelayRouter.Order memory o = order(agent, 0.5 ether, 2 ether, 0.1e6);
+  function test_rejectsNoRecipient() public {
+    Terms memory t = Terms(1e6, 3 ether, address(0));
+    uint256[14] memory input = spend(10e6, address(router), t);
     uint256[8] memory proof;
-    uint256[14] memory input = spend(10e6, address(router), o);
-    vm.expectPartialRevert(RelayRouter.Slippage.selector);
-    router.relay(proof, input, new uint256[](0), o);
+    vm.expectRevert(RelayRouter.WrongWithdrawal.selector);
+    router.relay(proof, input, new uint256[](0), t.swapToFeeAmount, t.relayerFee, t.finalRecipient);
+  }
+
+  function test_rejectsFeeTheSwapDoesNotCover() public {
+    Terms memory t = Terms(0.1e6, 3 ether, agent);
+    uint256[14] memory input = spend(10e6, address(router), t);
+    uint256[8] memory proof;
+    vm.expectPartialRevert(RelayRouter.FeeNotCovered.selector);
+    router.relay(proof, input, new uint256[](0), t.swapToFeeAmount, t.relayerFee, t.finalRecipient);
   }
 
   receive() external payable {}

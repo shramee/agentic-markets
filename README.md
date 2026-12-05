@@ -13,6 +13,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet) and `AgentResolver` (operator-gated ENS resolver); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer |
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
+| `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
 | `docs/plan.md` | Build plan, AI prompt and commit log |
 
 ## Run it on Hedera testnet

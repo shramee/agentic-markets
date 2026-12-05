@@ -19,35 +19,21 @@ interface IChamber {
 }
 
 interface IERC20Min {
-  function balanceOf(address) external view returns (uint256);
   function transfer(address, uint256) external returns (bool);
 }
 
 /// @title RelayRouter
-/// @notice Submits MIST spends that withdraw to this contract, and pays for
-/// them out of the withdrawal. A Uniswap v4 swap turns part of the withdrawn
-/// token into native gas: `fee` for the relayer, `gas` for the recipient. The
-/// rest of the token goes to the recipient. The proof binds the order through
-/// its `txPayload` public input, so a relayer can't change any term.
+/// @notice A MIST middleware that pays a relayer out of the withdrawal it
+/// relays. The sender proves a spend that withdraws to this contract and
+/// binds its terms as `txPayload`:
+///
+///   txPayload = keccak256(abi.encode(swapToFeeAmount, relayerFee, finalRecipient)) >> 8
+///
+/// `relay` checks the payload against the terms it is given, submits the
+/// spend to the Chamber, swaps `swapToFeeAmount` of the withdrawn token for
+/// native gas on a Uniswap v4 pool, pays `relayerFee` of it to the caller, and
+/// sends the rest of both to `finalRecipient`.
 contract RelayRouter is IUnlockCallback {
-  /// @notice Terms of one relayed spend. Native amounts count in the chain's
-  /// EVM unit (tinybars on Hedera).
-  struct Order {
-    /// Gets the token left after the swap, and `gas`. Zero for a spend whose
-    /// withdrawal only pays the relay (a private send): the rest goes to `relayer`.
-    address recipient;
-    /// Gets `fee` in native gas.
-    address relayer;
-    /// Native gas for the relayer: its max gas cost plus its cut.
-    uint256 fee;
-    /// Native gas bought for the recipient.
-    uint256 gas;
-    /// Most of the withdrawn token the swap may spend.
-    uint256 maxIn;
-    /// Last timestamp the order can be relayed at.
-    uint256 deadline;
-  }
-
   IChamber public immutable chamber;
   IPoolManager public immutable poolManager;
   /// @notice The token spends withdraw: currency1 of the pool, against native currency0.
@@ -56,18 +42,17 @@ contract RelayRouter is IUnlockCallback {
   int24 public immutable tickSpacing;
 
   event Relayed(
-    address indexed recipient,
+    address indexed finalRecipient,
     address indexed relayer,
     uint256 withdrawn,
     uint256 swapped,
-    uint256 fee,
-    uint256 gas
+    uint256 nativeOut,
+    uint256 relayerFee
   );
 
   error WrongPayload();
   error WrongWithdrawal();
-  error Expired();
-  error Slippage(uint256 needed, uint256 maxIn);
+  error FeeNotCovered(uint256 nativeOut, uint256 relayerFee);
   error NativeTransferFailed(address to);
   error OnlyPoolManager();
 
@@ -85,10 +70,14 @@ contract RelayRouter is IUnlockCallback {
     tickSpacing = tickSpacing_;
   }
 
-  /// @notice The `txPayload` a spend must prove to be relayed under `order`.
-  /// 248 bits, so it is a field element.
-  function payload(Order calldata order) public view returns (uint256) {
-    return uint256(keccak256(abi.encode(block.chainid, address(this), order))) >> 8;
+  /// @notice The `txPayload` a spend proves for these terms: 248 bits, so it
+  /// is a BN254 field element.
+  function payload(uint256 swapToFeeAmount, uint256 relayerFee, address finalRecipient)
+    public
+    pure
+    returns (uint256)
+  {
+    return uint256(keccak256(abi.encode(swapToFeeAmount, relayerFee, finalRecipient))) >> 8;
   }
 
   /// @notice The native / token pool the swaps go through.
@@ -102,59 +91,58 @@ contract RelayRouter is IUnlockCallback {
     });
   }
 
-  /// @notice Submit a spend that withdraws to this contract, swap for the
-  /// order's gas, and pay out. Anyone may submit; the fee goes to `order.relayer`.
+  /// @notice Submit a spend that withdraws to this contract under the terms
+  /// its proof binds, and pay out. The caller is the relayer.
   function relay(
     uint256[8] calldata proof,
     uint256[14] calldata input,
     uint256[] calldata auditorCommitments,
-    Order calldata order
+    uint256 swapToFeeAmount,
+    uint256 relayerFee,
+    address finalRecipient
   ) external {
-    if (block.timestamp > order.deadline) revert Expired();
-    if (input[10] != payload(order)) revert WrongPayload();
+    if (input[10] != payload(swapToFeeAmount, relayerFee, finalRecipient)) revert WrongPayload();
     uint256 withdrawn = input[6];
     if (
-      address(uint160(input[9])) != address(this)
-        || address(uint160(input[7])) != token || withdrawn < order.maxIn
+      address(uint160(input[9])) != address(this) || address(uint160(input[7])) != token
+        || swapToFeeAmount > withdrawn || finalRecipient == address(0)
     ) revert WrongWithdrawal();
-    if (order.recipient == address(0) && order.gas != 0) revert WrongWithdrawal();
 
     chamber.handleZkp(proof, input, auditorCommitments);
 
-    uint256 swapped;
-    uint256 out = order.fee + order.gas;
-    if (out > 0) {
-      swapped = abi.decode(poolManager.unlock(abi.encode(out, order.maxIn)), (uint256));
-    }
-    _sendNative(order.relayer, order.fee);
-    address rest = order.recipient == address(0) ? order.relayer : order.recipient;
-    _sendNative(order.recipient, order.gas);
-    if (withdrawn > swapped) IERC20Min(token).transfer(rest, withdrawn - swapped);
-    emit Relayed(order.recipient, order.relayer, withdrawn, swapped, order.fee, order.gas);
+    (uint256 swapped, uint256 nativeOut) = swapToFeeAmount == 0
+      ? (0, 0)
+      : abi.decode(poolManager.unlock(abi.encode(swapToFeeAmount)), (uint256, uint256));
+    if (nativeOut < relayerFee) revert FeeNotCovered(nativeOut, relayerFee);
+
+    _sendNative(msg.sender, relayerFee);
+    _sendNative(finalRecipient, nativeOut - relayerFee);
+    if (withdrawn > swapped) IERC20Min(token).transfer(finalRecipient, withdrawn - swapped);
+    emit Relayed(finalRecipient, msg.sender, withdrawn, swapped, nativeOut, relayerFee);
   }
 
-  /// @dev Buy exactly `out` native with at most `maxIn` token.
+  /// @dev Sell exactly `amountIn` token for native. Returns what the pool
+  /// took (less than `amountIn` only if the pool ran out of native) and gave.
   function unlockCallback(bytes calldata data) external returns (bytes memory) {
     if (msg.sender != address(poolManager)) revert OnlyPoolManager();
-    (uint256 out, uint256 maxIn) = abi.decode(data, (uint256, uint256));
+    uint256 amountIn = abi.decode(data, (uint256));
     BalanceDelta delta = poolManager.swap(
       poolKey(),
       SwapParams({
         zeroForOne: false,
-        amountSpecified: int256(out),
+        amountSpecified: -int256(amountIn),
         sqrtPriceLimitX96: TickMath.MAX_SQRT_PRICE - 1
       }),
       ""
     );
-    // Exact output: the pool owes `out` native (amount0 > 0) and is owed token (amount1 < 0).
-    uint256 got = uint256(int256(delta.amount0()));
+    // The pool owes native (amount0 > 0) and is owed token (amount1 < 0).
+    uint256 nativeOut = uint256(int256(delta.amount0()));
     uint256 owed = uint256(-int256(delta.amount1()));
-    if (got != out || owed > maxIn) revert Slippage(owed, maxIn);
     poolManager.sync(Currency.wrap(token));
     IERC20Min(token).transfer(address(poolManager), owed);
     poolManager.settle();
-    poolManager.take(Currency.wrap(address(0)), address(this), out);
-    return abi.encode(owed);
+    poolManager.take(Currency.wrap(address(0)), address(this), nativeOut);
+    return abi.encode(owed, nativeOut);
   }
 
   function _sendNative(address to, uint256 amount) private {
