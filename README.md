@@ -10,9 +10,22 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | --- | --- |
 | `web/` | Next.js app: landing page, `/app` console, API routes and services |
 | `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc`, `leave_agent_review` |
-| `contracts/` | `TestUSDC` (6 decimals, open faucet) and `AgentResolver` (operator-gated ENS resolver) |
+| `contracts/` | `TestUSDC` (6 decimals, open faucet) and `AgentResolver` (operator-gated ENS resolver); Uniswap v4 in `lib/v4-periphery` |
+| `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, the relayer |
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
 | `docs/plan.md` | Build plan, AI prompt and commit log |
+
+## Run it on Hedera testnet
+
+Requires Node 22.12+, Foundry, `jq`, Python 3, and the MIST workbench at `~/www/mist`, whose `core/deployments/296.json` names the MIST deployment. The deployer key (`HEDERA_DEPLOYER_KEY`, else `PRIVATE_KEY` in `~/www/mist/core-deploy/.env`) must hold the reserve's `ASSETS` permission and some testnet HBAR.
+
+```bash
+git submodule update --init --recursive   # Uniswap v4
+scripts/hedera.sh up                      # deploys what is missing, seeds the pool, writes web/.env.local
+(cd web && npm install && npm run dev)    # http://localhost:3000
+```
+
+`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. `scripts/hedera.sh status` prints the deployment and balances.
 
 ## Run it locally
 
