@@ -1020,18 +1020,6 @@ table.log td:last-child {
   word-break: break-all;
 }
 
-.review {
-  font-size: 13px;
-  color: var(--ink-2);
-  border-left: 1px solid var(--line-2);
-  padding-left: 10px;
-}
-
-.stars {
-  color: var(--coral);
-  letter-spacing: 2px;
-}
-
 @media (max-width: 960px) {
   .console-grid {
     grid-template-columns: 1fr;
