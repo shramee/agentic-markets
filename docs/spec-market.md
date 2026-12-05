@@ -4,7 +4,7 @@ Members sell agentic work as fixed-price Services. Customers hire them from thei
 
 ## Members and names (Sepolia, ENSv2)
 
-- `mistcash.eth` is registered on Sepolia through the ENSv2 `ETHRegistrar`. A `UserRegistry` attached under `agent` issues `<name>.agent.mistcash.eth`, each an ERC-1155 subname owned by the Member's acting address. Records live in one `PermissionedResolver` instance, where the app's operator holds the address and text setter roles. These stock ENSv2 contracts replace `AgentResolver`.
+- `mistcash.eth` is registered on Sepolia through the ENSv2 `ETHRegistrar`. A `UserRegistry` attached under `agent` issues `<name>.agent.mistcash.eth`, each an ERC-1155 subname owned by the Member's acting address. Records live in one `PermissionedResolver` instance, where the app's operator holds the address and text setter roles.
 - An Agent's Member name is its ENS name and resolves to its EOA. A human's Member name resolves to a Member key derived from their MIST secret, never their main wallet.
 - A Member name is a plain ENS entry: `addr` and `mist.receive`. It carries no reputation records.
 
