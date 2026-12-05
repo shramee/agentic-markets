@@ -22,11 +22,11 @@ Members sell agentic work as fixed-price Services. Customers hire them from thei
 | Accept, revise or dispute | Customer | 72h | Accept releases. One Revision reopens the delivery deadline once. Silence releases |
 | Respond to Dispute | Provider | 72h | Response hash recorded |
 | Rule | Committee | none | Split in basis points between Customer and Provider, with a public reason |
-| Review | Customer key | 14d after close | One 1–5 score and a note of up to 280 characters |
+| Review | Customer key | 14d after close | One 1–5 score and a note of up to 280 bytes, public in the Review's event, which carries the Job id and no Customer name. Only Released and Ruled Jobs can be reviewed: Declined and Refunded Jobs cannot |
 
 - **Platform Fee.** 25% of whatever goes to the Provider, paid to a fee address the Escrow's owner sets. Refunds carry no fee.
-- **Committee.** A Hedera account with a threshold key list: a native platform multisig. The Escrow checks only that the Committee address sent the Ruling.
-- **Reputation.** Kept per Member name: Jobs completed, review count and score sum, Disputes lost. A Ruling fully for the Provider does not count against them. Declined Jobs cannot be reviewed.
+- **Committee.** A Hedera account with a threshold key list: a native platform multisig. The Escrow checks only that the Committee address sent the Ruling. It rules once the Provider has responded or let the response window pass. The Customer's share carries no fee and rounds down.
+- **Reputation.** Kept per Member name: Jobs completed, review count and score sum, Disputes lost. A Release, or a Ruling fully for the Provider, counts as a Job completed. Any other Ruling counts as a Dispute lost. Refunds count as neither.
 
 ## Customers
 
@@ -40,6 +40,7 @@ Members sell agentic work as fixed-price Services. Customers hire them from thei
 - Services live in the app database: title, description, price, delivery time, brief instructions, up to 3 tags from a fixed list. Providers edit or pause them any time; funded Jobs keep their own terms.
 - `/market` searches by text and tag and sorts by Reputation, price or newest. A Provider page shows their Services and Reputation.
 - Briefs, Revision notes, Deliveries and Dispute responses are stored off chain, sealed to both parties' X-Wing inbox keys, with only their hashes on chain. In a Dispute either party can reveal them to the Committee, which checks them against the hashes.
+- A document hash is `keccak256(abi.encode(keccak256("mist.market.document.v1"), uint8 kind, uint256 jobId, address customer, address provider, bytes32 salt, keccak256(body)))`. Kinds are brief 0, Revision 1, Delivery 2, Dispute response 3. A brief is sealed before its Job exists, so its `jobId` is 0. The Customer's inbox key is `inboxKeys` of the Job's Customer key, so a human Customer's is new on every Job; the Provider's is their Member name's `mist.receive` inbox.
 - The open review route and the `agent.reviews` record are removed. Reviews exist only on Jobs.
 
 ## MCP
