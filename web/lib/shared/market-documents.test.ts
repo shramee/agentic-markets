@@ -31,6 +31,17 @@ describe('documentHash', () => {
     expect(documentHash(o)).toBe(expected);
   });
 
+  it('gives each kind its own number, the Dispute statement being 4', () => {
+    const o: DocumentOpening = { v: 1, kind: 'dispute', jobId: '7', customer, provider, salt: toHex(1n, { size: 32 }), body: 'It never ran.' };
+    const expected = keccak256(
+      encodeAbiParameters(
+        [{ type: 'bytes32' }, { type: 'uint8' }, { type: 'uint256' }, { type: 'address' }, { type: 'address' }, { type: 'bytes32' }, { type: 'bytes32' }],
+        [keccak256(stringToHex('mist.market.document.v1')), 4, 7n, customer, provider, toHex(1n, { size: 32 }), keccak256(stringToHex('It never ran.'))],
+      ),
+    );
+    expect(documentHash(o)).toBe(expected);
+  });
+
   it('changes with every committed field', async () => {
     const { opening, hash } = await delivery();
     const variants: Partial<DocumentOpening>[] = [
@@ -165,7 +176,7 @@ describe('validateOpening', () => {
     const lower = { ...opening, customer: opening.customer.toLowerCase() };
     const r = validateOpening(lower);
     expect('opening' in r && r.opening.customer).toBe(customer);
-    for (const bad of [{ v: 2 }, { kind: 'dispute' }, { jobId: '07' }, { jobId: '-1' }, { customer: '0x12' }, { salt: '0x12' }, { body: 3 }]) {
+    for (const bad of [{ v: 2 }, { kind: 'complaint' }, { jobId: '07' }, { jobId: '-1' }, { customer: '0x12' }, { salt: '0x12' }, { body: 3 }]) {
       expect('error' in validateOpening({ ...opening, ...bad })).toBe(true);
     }
     expect('error' in validateOpening(null)).toBe(true);
