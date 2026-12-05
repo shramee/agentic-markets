@@ -11,7 +11,7 @@ import { RelayFee, useRelayQuote } from './RelayFee';
 
 interface TxLog {
   id: number;
-  type: 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw';
+  type: 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw' | 'hire';
   to_target: string;
   amount: number;
   tx_hash: string;
@@ -257,7 +257,7 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-const TYPE_LABEL: Record<TxLog['type'], string> = { fund: 'Funded', x402: 'x402', private_pay: 'Private pay', transfer: 'Transfer', withdraw: 'Withdrawn' };
+const TYPE_LABEL: Record<TxLog['type'], string> = { fund: 'Funded', x402: 'x402', private_pay: 'Private pay', transfer: 'Transfer', withdraw: 'Withdrawn', hire: 'Hired' };
 
 function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<void> }) {
   const t = useToken();

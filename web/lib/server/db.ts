@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { env } from './env';
 
-export type TxType = 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw';
+export type TxType = 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw' | 'hire';
 
 export interface AgentRow {
   id: string;
