@@ -207,7 +207,7 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
         callbacks: { onProgress },
       });
       await loadWallet(client, store);
-      const s: Session = { address, client, store, secret, consoleKey: consoleKey(secret), treasury: new MistTreasuryService(client, config.book.reserve) };
+      const s: Session = { address, client, store, secret, consoleKey: consoleKey(secret), treasury: new MistTreasuryService(client, config.book.reserve, secret) };
       setReceiveName((await store.get('receiveName')) ?? null);
       // The shielded balance is the loaded notes: show it now, before the slower chain reads.
       setView((v) => ({ ...v, shielded: s.treasury.getShieldedBalance() }));
