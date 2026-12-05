@@ -41,7 +41,10 @@ export async function approveJoin(req: JoinRequestJson): Promise<ManagerApproval
   const ukx = deriveUkx(decapsulate(hexToBytes(req.cipherText), manager().secretKey), req.reserve, req.mistAddr);
   const leaf = BigInt(await p.hash2(req.mistAddr, ukx));
   const { publicClient } = mistChain();
-  const deadline = (await publicClient.getBlock()).timestamp + 3600n;
+  // An idle anvil's latest block can be hours old; its next block takes the wall clock.
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const chainTime = (await publicClient.getBlock()).timestamp;
+  const deadline = (chainTime > now ? chainTime : now) + 3600n;
   const digest = await publicClient.readContract({
     address: env().book.registrar,
     abi: coreAbi,
