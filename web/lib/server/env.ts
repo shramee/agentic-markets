@@ -50,7 +50,7 @@ function readMarket() {
     registry: need('MARKET_REGISTRY_ADDRESS') as Hex,
     startBlock: BigInt(opt('MARKET_START_BLOCK', '0')),
     /** Blocks per `eth_getLogs` page; Hedera's JSON-RPC relay caps the span of one query. */
-    logPageBlocks: BigInt(opt('MARKET_LOG_PAGE_BLOCKS', '50000')),
+    logPageBlocks: BigInt(opt('MARKET_LOG_PAGE_BLOCKS', '1000')),
     /** The parent of Member names, so a bare label names a Member. */
     memberParent: process.env.ENS_PARENT_NAME || null,
   };

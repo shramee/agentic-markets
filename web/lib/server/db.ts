@@ -122,6 +122,16 @@ export interface MarketJobRow {
   fund_tx: string;
 }
 
+/** A copy of the Escrow's `reputationOf` for one Provider; `stale` until it is read after the latest event that changes it. */
+export interface MarketReputationRow {
+  namehash: string;
+  jobs_completed: number;
+  review_count: number;
+  score_sum: number;
+  disputes_lost: number;
+  stale: number;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
@@ -237,10 +247,13 @@ CREATE TABLE IF NOT EXISTS market_jobs (
 CREATE INDEX IF NOT EXISTS market_jobs_provider ON market_jobs(provider_name, id);
 CREATE INDEX IF NOT EXISTS market_jobs_customer ON market_jobs(customer, id);
 CREATE INDEX IF NOT EXISTS market_jobs_status ON market_jobs(status, id);
-CREATE TABLE IF NOT EXISTS market_members (
+CREATE TABLE IF NOT EXISTS market_reputation (
   namehash TEXT PRIMARY KEY,
-  account TEXT NOT NULL,
-  bound_block INTEGER NOT NULL
+  jobs_completed INTEGER NOT NULL DEFAULT 0,
+  review_count INTEGER NOT NULL DEFAULT 0,
+  score_sum INTEGER NOT NULL DEFAULT 0,
+  disputes_lost INTEGER NOT NULL DEFAULT 0,
+  stale INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,

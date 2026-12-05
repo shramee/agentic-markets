@@ -1,5 +1,5 @@
-// The slice of MarketEscrow and MemberRegistry the indexer reads: every event,
-// the Reputation counters and the windows the Escrow was deployed with.
+// The slice of MarketEscrow and MemberRegistry the app reads: the Escrow's events,
+// its Reputation counters and windows, and the registry's binding of a Member name.
 import { parseAbi } from 'viem';
 
 export const MARKET_ABI = parseAbi([
@@ -15,8 +15,8 @@ export const MARKET_ABI = parseAbi([
   'event DisputeResponded(uint256 indexed jobId, bytes32 responseHash)',
   'event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason)',
   'event JobReviewed(uint256 indexed jobId, bytes32 indexed providerName, uint8 score, string note)',
-  'event MemberBound(bytes32 indexed namehash, address indexed account)',
   'function reputationOf(bytes32 providerName) view returns ((uint64 jobsCompleted, uint64 reviewCount, uint64 scoreSum, uint64 disputesLost))',
+  'function addressOf(bytes32 namehash) view returns (address)',
   'function acceptWindow() view returns (uint64)',
   'function inspectionWindow() view returns (uint64)',
   'function responseWindow() view returns (uint64)',

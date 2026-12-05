@@ -12,7 +12,7 @@ vi.mock('../env', () => ({
 import { MARKET_ABI } from '../../shared/market-abi';
 import { namehash } from '../../shared/names';
 import { db } from '../db';
-import { MarketIndexer, decodeMarketLog, type MarketChain, type MarketEvent } from './market-indexer';
+import { MarketIndexer, decodeMarketLog, type MarketChain, type MarketEvent, type ReputationCounters } from './market-indexer';
 
 const alice = namehash('alice.agent.mistcash.eth');
 const bob = namehash('bob.agent.mistcash.eth');
@@ -32,8 +32,9 @@ const ev = (block: number, name: string, args: Record<string, unknown>): MarketE
 });
 
 /** A chain whose head is `head`; block `b` has timestamp `b * 10`. `limit` makes wider queries fail like Hedera's relay. */
-function fake(events: MarketEvent[], head: number, limit = Infinity) {
+function fake(events: MarketEvent[], head: number, limit = Infinity, ledger: Record<string, ReputationCounters> = {}) {
   const calls: [bigint, bigint][] = [];
+  const reads: [string, bigint | undefined][] = [];
   const chain: MarketChain = {
     head: async () => BigInt(head),
     events: async (from, to) => {
@@ -43,8 +44,13 @@ function fake(events: MarketEvent[], head: number, limit = Infinity) {
     },
     timestamp: async (b) => Number(b) * 10,
     windows: async () => ({ accept: 86_400, inspection: 259_200, response: 259_200, review: 1_209_600 }),
+    reputationOf: async (hash, block) => {
+      reads.push([hash, block]);
+      return ledger[hash] ?? { jobsCompleted: 0, reviewCount: 0, scoreSum: 0, disputesLost: 0 };
+    },
+    accountOf: async (hash) => (hash === alice ? (providerAddr.toLowerCase() as Hex) : null),
   };
-  return { chain, calls };
+  return { chain, calls, reads };
 }
 
 const funded = (block: number, id: number, name: Hex, customer: string, price = 5_000_000n) =>
@@ -58,7 +64,7 @@ const delivered = (block: number, id: number, name: Hex, customer: string) => [
 ];
 
 beforeEach(() => {
-  db().exec('DELETE FROM market_jobs; DELETE FROM market_members; DELETE FROM kv; DELETE FROM services');
+  db().exec('DELETE FROM market_jobs; DELETE FROM market_reputation; DELETE FROM kv; DELETE FROM services');
   (globalThis as { __marketIndexer?: unknown }).__marketIndexer = undefined;
   seq = 0;
 });
@@ -67,7 +73,6 @@ describe('MarketIndexer', () => {
   it('rebuilds a Released and Reviewed Job from its events', async () => {
     const { chain } = fake(
       [
-        ev(101, 'MemberBound', { namehash: alice, account: providerAddr }),
         funded(102, 1, alice, customerA),
         ev(103, 'JobAccepted', { jobId: 1n, deliverBy: 1030n + 3600n }),
         ev(104, 'JobDelivered', { jobId: 1n, deliveryHash: h(77) }),
@@ -98,8 +103,6 @@ describe('MarketIndexer', () => {
       inspectBy: null,
       reviewBy: null,
     });
-    expect(MarketIndexer.account(alice)).toBe(providerAddr.toLowerCase());
-    expect(MarketIndexer.reputation(alice)).toEqual({ jobsCompleted: 1, reviewCount: 1, scoreSum: 4, averageScore: 4, disputesLost: 0 });
     expect(MarketIndexer.reviews(alice)).toEqual([
       { jobId: '1', score: 4, note: 'Quick and tidy.', author: 'the Customer of Job #1', reviewedAt: 1060, txHash: expect.any(String) },
     ]);
@@ -159,11 +162,9 @@ describe('MarketIndexer', () => {
       platformFee: '750000',
       review: { score: 2, note: '' },
     });
-    // A Ruling for the Customer is a Dispute lost, and a Review still counts.
-    expect(MarketIndexer.reputation(alice)).toEqual({ jobsCompleted: 0, reviewCount: 1, scoreSum: 2, averageScore: 2, disputesLost: 1 });
   });
 
-  it('counts Reputation by the Escrow rules across every closing path', async () => {
+  it('keeps every closing path as its own status', async () => {
     const closed = (id: number, block: number) => [funded(block, id, alice, customerA)];
     const { chain } = fake(
       [
@@ -194,15 +195,6 @@ describe('MarketIndexer', () => {
     await MarketIndexer.sync(chain);
     const statuses = MarketIndexer.jobs({ provider: alice, statuses: [], limit: 50, offset: 0 }).map((j) => j.status);
     expect(statuses).toEqual(['Disputed', 'Ruled', 'Ruled', 'Refunded', 'Declined', 'Released']);
-    expect(MarketIndexer.reputation(alice)).toEqual({ jobsCompleted: 2, reviewCount: 2, scoreSum: 7, averageScore: 3.5, disputesLost: 1 });
-    expect(MarketIndexer.reputation(bob)).toEqual({ jobsCompleted: 1, reviewCount: 0, scoreSum: 0, averageScore: null, disputesLost: 0 });
-    expect(MarketIndexer.reputation(namehash('nobody.agent.mistcash.eth'))).toEqual({
-      jobsCompleted: 0,
-      reviewCount: 0,
-      scoreSum: 0,
-      averageScore: null,
-      disputesLost: 0,
-    });
   });
 
   it('lists Jobs per Provider name and per Customer key, newest first, with status filters and paging', async () => {
@@ -264,7 +256,7 @@ describe('MarketIndexer', () => {
     const b = fake(events, 105);
     await MarketIndexer.sync(b.chain);
     expect(b.calls).toEqual([]);
-    expect(MarketIndexer.reputation(alice).reviewCount).toBe(1);
+    expect(MarketIndexer.reviews(alice)).toHaveLength(1);
   });
 
   it('throws on an RPC failure that is not a range limit, and keeps serving what it has', async () => {
@@ -277,6 +269,90 @@ describe('MarketIndexer', () => {
     expect(warn).toHaveBeenCalled();
     expect(MarketIndexer.job('1')!.status).toBe('Funded');
     warn.mockRestore();
+  });
+
+  it('copies the Escrow’s counters for each Provider whose Jobs changed, read at the scan’s end block', async () => {
+    const ledger = {
+      [alice]: { jobsCompleted: 2, reviewCount: 2, scoreSum: 7, disputesLost: 1 },
+      [bob]: { jobsCompleted: 1, reviewCount: 0, scoreSum: 0, disputesLost: 0 },
+    };
+    const { chain, reads } = fake(
+      [
+        ...delivered(101, 1, alice, customerA),
+        ev(102, 'JobReleased', { jobId: 1n, provider: providerAddr, amount: 1n, fee: 0n }),
+        ...delivered(103, 2, bob, customerB),
+        ev(104, 'JobReleased', { jobId: 2n, provider: providerAddr, amount: 1n, fee: 0n }),
+        ev(105, 'JobReviewed', { jobId: 1n, providerName: alice, score: 5, note: 'a' }),
+        funded(106, 3, namehash('quiet.agent.mistcash.eth'), customerB),
+      ],
+      110,
+      Infinity,
+      ledger,
+    );
+    await MarketIndexer.sync(chain);
+    // alice and bob are read once each at the end block; a Provider with only a Funded Job is not read.
+    expect(reads.map(([hash]) => hash).sort()).toEqual([alice, bob].sort());
+    expect(reads.every(([, block]) => block === 110n)).toBe(true);
+
+    const by = MarketIndexer.reputations([alice, bob, namehash('nobody.agent.mistcash.eth')]);
+    expect(by[alice]).toEqual({ ...ledger[alice], averageScore: 3.5 });
+    expect(by[bob]).toEqual({ ...ledger[bob], averageScore: null });
+    expect(by[namehash('nobody.agent.mistcash.eth')]).toEqual({ jobsCompleted: 0, reviewCount: 0, scoreSum: 0, averageScore: null, disputesLost: 0 });
+    expect(MarketIndexer.providers(10, 0).map((p) => p.namehash)).toEqual([alice, bob]);
+    expect(MarketIndexer.providers(1, 1).map((p) => p.namehash)).toEqual([bob]);
+
+    // A scan that finds no new event reads nothing; a later event refreshes only its Provider.
+    const again = fake([], 120, Infinity, ledger);
+    await MarketIndexer.sync(again.chain);
+    expect(again.reads).toEqual([]);
+    const later = fake([ev(125, 'JobReviewed', { jobId: 2n, providerName: bob, score: 3, note: '' })], 130, Infinity, {
+      [bob]: { jobsCompleted: 1, reviewCount: 1, scoreSum: 3, disputesLost: 0 },
+    });
+    await MarketIndexer.sync(later.chain);
+    expect(later.reads).toEqual([[bob, 130n]]);
+    expect(MarketIndexer.reputations([bob])[bob]).toMatchObject({ reviewCount: 1, averageScore: 3 });
+  });
+
+  it('retries a counter read that failed on the next scan', async () => {
+    const events = [...delivered(101, 1, alice, customerA), ev(102, 'JobReleased', { jobId: 1n, provider: providerAddr, amount: 1n, fee: 0n })];
+    const ok = fake(events, 105, Infinity, { [alice]: { jobsCompleted: 1, reviewCount: 0, scoreSum: 0, disputesLost: 0 } });
+    await expect(MarketIndexer.sync({ ...ok.chain, reputationOf: async () => Promise.reject(new Error('rpc down')) })).rejects.toThrow('rpc down');
+    await MarketIndexer.sync(ok.chain);
+    expect(MarketIndexer.reputations([alice])[alice].jobsCompleted).toBe(1);
+  });
+
+  it('answers 503 until the first scan finishes, which runs in the background, then serves the index', async () => {
+    const { chain } = fake([funded(101, 1, alice, customerA)], 105);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(MarketIndexer.fresh(0, chain)).rejects.toMatchObject({ status: 503, message: 'The marketplace index is not ready.' });
+    await MarketIndexer.sync(chain);
+    await expect(MarketIndexer.fresh(0, chain)).resolves.toBeUndefined();
+    expect(MarketIndexer.job('1')!.status).toBe('Funded');
+    error.mockRestore();
+  });
+
+  it('keeps a dead RPC out of the response: 503 with a generic message, details logged', async () => {
+    const dead: MarketChain = {
+      ...fake([], 0).chain,
+      head: async () => Promise.reject(new Error('fetch failed http://rpc.example/secret-path')),
+    };
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const e = await MarketIndexer.fresh(0, dead).catch((x) => x);
+    expect(e).toMatchObject({ status: 503, message: 'The marketplace index is not ready.' });
+    await MarketIndexer.sync(dead).catch(() => {});
+    expect(error.mock.calls.flat().map(String).join()).toContain('secret-path');
+
+    const read = await MarketIndexer.reputationOf(alice, { ...dead, reputationOf: async () => Promise.reject(new Error('fetch failed http://rpc.example/secret-path')) }).catch((x) => x);
+    expect(read).toMatchObject({ status: 503, message: 'The marketplace is temporarily unavailable.' });
+    expect(read.message).not.toContain('secret-path');
+    error.mockRestore();
+  });
+
+  it('reads a Provider’s Reputation and bound address from chain', async () => {
+    const { chain } = fake([], 0, Infinity, { [alice]: { jobsCompleted: 3, reviewCount: 3, scoreSum: 13, disputesLost: 0 } });
+    expect(await MarketIndexer.reputationOf(alice, chain)).toEqual({ jobsCompleted: 3, reviewCount: 3, scoreSum: 13, averageScore: 4.33, disputesLost: 0 });
+    expect(await MarketIndexer.account(alice, chain)).toBe(providerAddr.toLowerCase());
+    expect(await MarketIndexer.account(bob, chain)).toBeNull();
   });
 });
 

@@ -1,8 +1,9 @@
 // MarketIndexer: Jobs, state changes, Reviews and Rulings rebuilt from the
-// MarketEscrow's events, and Member bindings from the MemberRegistry's, into
-// the app database. Reputation is derived from the indexed Jobs and equals the
-// Escrow's `reputationOf` counters. The scan resumes from the last block it
-// finished, in pages that stay inside the JSON-RPC relay's range limit.
+// MarketEscrow's events into the app database, for listing, filtering and
+// ordering. Reputation is the Escrow's own: the app reads `reputationOf` from
+// chain, and keeps a copy of it per Provider so Providers can be ordered. The
+// scan resumes from the last block it finished, in pages that stay inside the
+// JSON-RPC relay's range limit.
 import 'server-only';
 import { decodeEventLog, type Hex } from 'viem';
 import { MARKET_ABI } from '../../shared/market-abi';
@@ -16,10 +17,11 @@ import {
   type ReviewView,
 } from '../../shared/market-jobs';
 import { namehash } from '../../shared/names';
-import { db, type MarketJobRow } from '../db';
+import { db, type MarketJobRow, type MarketReputationRow } from '../db';
 import { marketEnv } from '../env';
+import { HttpError } from '../http';
 
-/** One decoded Escrow or Registry event, in chain order. */
+/** One decoded Escrow event, in chain order. */
 export interface MarketEvent {
   name: string;
   args: Record<string, unknown>;
@@ -28,6 +30,9 @@ export interface MarketEvent {
   logIndex: number;
   txHash: Hex;
 }
+
+/** The Escrow's `reputationOf` counters. */
+export type ReputationCounters = Omit<ReputationView, 'averageScore'>;
 
 export interface MarketWindows {
   accept: number;
@@ -39,11 +44,15 @@ export interface MarketWindows {
 /** What the indexer reads from the chain. */
 export interface MarketChain {
   head(): Promise<bigint>;
-  /** Escrow and Registry events from `from` to `to`, both included. */
+  /** Escrow events from `from` to `to`, both included. */
   events(from: bigint, to: bigint): Promise<MarketEvent[]>;
   /** Unix seconds of a block. */
   timestamp(block: bigint): Promise<number>;
   windows(): Promise<MarketWindows>;
+  /** The Escrow's Reputation counters for a Member name, as of `block` (latest without one). */
+  reputationOf(providerNamehash: Hex, block?: bigint): Promise<ReputationCounters>;
+  /** The acting address the registry binds a Member name to, or null. */
+  accountOf(providerNamehash: Hex): Promise<Hex | null>;
 }
 
 /** The decoded event a log carries, or null for a log the marketplace does not index (such as `OwnershipTransferred`). */
@@ -59,27 +68,24 @@ export function decodeMarketLog(log: { data: Hex; topics: readonly Hex[] }): { n
 /** The deployed contracts on the app's chain. */
 export function onChain(): MarketChain {
   const { escrow, registry } = marketEnv();
+  const client = async () => (await import('../chain')).mistChain().publicClient;
   return {
     async head() {
-      const { mistChain } = await import('../chain');
-      return mistChain().publicClient.getBlockNumber();
+      return (await client()).getBlockNumber();
     },
     async events(from, to) {
-      const { mistChain } = await import('../chain');
-      const logs = await mistChain().publicClient.getLogs({ address: [escrow, registry], fromBlock: from, toBlock: to });
+      const logs = await (await client()).getLogs({ address: escrow, fromBlock: from, toBlock: to });
       return logs.flatMap((l) => {
         const e = decodeMarketLog(l);
         return e ? [{ ...e, block: l.blockNumber, txIndex: l.transactionIndex, logIndex: l.logIndex, txHash: l.transactionHash }] : [];
       });
     },
     async timestamp(block) {
-      const { mistChain } = await import('../chain');
-      return Number((await mistChain().publicClient.getBlock({ blockNumber: block })).timestamp);
+      return Number((await (await client()).getBlock({ blockNumber: block })).timestamp);
     },
     async windows() {
-      const { mistChain } = await import('../chain');
       const read = async (functionName: 'acceptWindow' | 'inspectionWindow' | 'responseWindow' | 'REVIEW_WINDOW') =>
-        Number(await mistChain().publicClient.readContract({ address: escrow, abi: MARKET_ABI, functionName }));
+        Number(await (await client()).readContract({ address: escrow, abi: MARKET_ABI, functionName }));
       const [accept, inspection, response, review] = await Promise.all([
         read('acceptWindow'),
         read('inspectionWindow'),
@@ -87,6 +93,20 @@ export function onChain(): MarketChain {
         read('REVIEW_WINDOW'),
       ]);
       return { accept, inspection, response, review };
+    },
+    async reputationOf(providerNamehash, block) {
+      const c = await (await client()).readContract({
+        address: escrow,
+        abi: MARKET_ABI,
+        functionName: 'reputationOf',
+        args: [providerNamehash],
+        blockNumber: block,
+      });
+      return { jobsCompleted: Number(c.jobsCompleted), reviewCount: Number(c.reviewCount), scoreSum: Number(c.scoreSum), disputesLost: Number(c.disputesLost) };
+    },
+    async accountOf(providerNamehash) {
+      const a = await (await client()).readContract({ address: registry, abi: MARKET_ABI, functionName: 'addressOf', args: [providerNamehash] });
+      return /^0x0+$/.test(a) ? null : (a.toLowerCase() as Hex);
     },
   };
 }
@@ -104,13 +124,6 @@ const num = (v: unknown) => Number(v);
 function apply(e: MarketEvent, at: number) {
   const d = db();
   const a = e.args;
-  if (e.name === 'MemberBound') {
-    d.prepare(
-      `INSERT INTO market_members (namehash, account, bound_block) VALUES (?, ?, ?)
-       ON CONFLICT(namehash) DO UPDATE SET account = excluded.account, bound_block = excluded.bound_block`,
-    ).run(lower(a.namehash), lower(a.account), Number(e.block));
-    return;
-  }
   const id = num(a.jobId);
   const set = (sql: string, ...args: (string | number | null)[]) => d.prepare(`UPDATE market_jobs SET ${sql} WHERE id = ?`).run(...args, id);
   const status = () => (d.prepare('SELECT status FROM market_jobs WHERE id = ?').get(id) as { status: string } | undefined)?.status;
@@ -157,8 +170,28 @@ function apply(e: MarketEvent, at: number) {
       break;
     // DeliveryAccepted precedes the JobReleased that closes the Job.
   }
+  // These events change the Escrow's counters for the Job's Provider: read them again after the scan.
+  if (e.name === 'JobReleased' || e.name === 'JobRuled' || e.name === 'JobReviewed') {
+    const job = d.prepare('SELECT provider_name FROM market_jobs WHERE id = ?').get(id) as { provider_name: string } | undefined;
+    if (job) {
+      d.prepare(
+        'INSERT INTO market_reputation (namehash, stale) VALUES (?, 1) ON CONFLICT(namehash) DO UPDATE SET stale = 1',
+      ).run(job.provider_name);
+    }
+  }
 }
 
+/** Runs a chain read for a request; a failure is logged and the caller sees a generic 503. */
+export async function chainRead<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (e) {
+    console.error('Marketplace chain read failed:', e);
+    throw new HttpError(503, 'The marketplace is temporarily unavailable.');
+  }
+}
+
+const READY = 'market_index_ready';
 const RANGE_ERROR = /range|exceed|limit|too many|duration|timestamps/i;
 
 interface State {
@@ -203,6 +236,21 @@ async function scan(chain: MarketChain) {
     }
     stamps.clear();
     next = to + 1n;
+  }
+  await snapshotReputation(chain, head);
+  kvSet(READY, '1');
+}
+
+/** Copies the Escrow's counters for every Provider whose Jobs changed, as of the scan's end block. */
+async function snapshotReputation(chain: MarketChain, block: bigint) {
+  const stale = db().prepare('SELECT namehash FROM market_reputation WHERE stale = 1').all() as unknown as { namehash: string }[];
+  for (const { namehash: hash } of stale) {
+    const c = await chain.reputationOf(hash as Hex, block);
+    db()
+      .prepare(
+        `UPDATE market_reputation SET jobs_completed = ?, review_count = ?, score_sum = ?, disputes_lost = ?, stale = 0 WHERE namehash = ?`,
+      )
+      .run(c.jobsCompleted, c.reviewCount, c.scoreSum, c.disputesLost, hash);
   }
 }
 
@@ -266,41 +314,71 @@ export const MarketIndexer = {
   },
 
   /**
-   * Syncs when the last scan is older than `maxAgeMs`. A failed scan keeps
-   * serving what is indexed; before the first scan finishes it throws.
+   * Readies the index for a request. The first catch-up runs in the
+   * background, and until it finishes requests get a 503. After that, a scan
+   * older than `maxAgeMs` runs first; if it fails, what is indexed is served.
    */
   async fresh(maxAgeMs = 3_000, chain?: MarketChain): Promise<void> {
-    const s = state();
-    if (Date.now() - s.lastSync < maxAgeMs) return;
+    if (kvGet(READY) !== '1') {
+      MarketIndexer.sync(chain).catch((e) => console.error('Market index scan failed:', e));
+      throw new HttpError(503, 'The marketplace index is not ready.');
+    }
+    if (Date.now() - state().lastSync < maxAgeMs) return;
     try {
       await MarketIndexer.sync(chain);
     } catch (e) {
-      if (kvGet(CURSOR) === undefined) throw e;
       console.warn('Market indexer could not reach the chain:', (e as Error).message);
     }
   },
 
-  /** Reputation counters for a Provider's namehash, derived from indexed Jobs. */
-  reputation(providerNamehash: Hex): ReputationView {
-    const r = db()
-      .prepare(
-        `SELECT
-           COALESCE(SUM(status = 'Released' OR (status = 'Ruled' AND customer_bps = 0)), 0) AS jobsCompleted,
-           COALESCE(SUM(status = 'Ruled' AND customer_bps > 0), 0) AS disputesLost,
-           COUNT(score) AS reviewCount,
-           COALESCE(SUM(score), 0) AS scoreSum
-         FROM market_jobs WHERE provider_name = ?`,
-      )
-      .get(providerNamehash.toLowerCase()) as { jobsCompleted: number; disputesLost: number; reviewCount: number; scoreSum: number };
-    return reputationView(r);
+  /** The Escrow's Reputation counters for a Provider, read from chain now. */
+  async reputationOf(providerNamehash: Hex, chain: MarketChain = onChain()): Promise<ReputationView> {
+    return reputationView(await chainRead(() => chain.reputationOf(providerNamehash)));
   },
 
-  /** The acting address a Member name is bound to in the registry, or null. */
-  account(providerNamehash: Hex): Hex | null {
-    const r = db().prepare('SELECT account FROM market_members WHERE namehash = ?').get(providerNamehash.toLowerCase()) as
-      | { account: string }
-      | undefined;
-    return (r?.account as Hex | undefined) ?? null;
+  /** The acting address the registry binds a Member name to, read from chain now. */
+  account(providerNamehash: Hex, chain: MarketChain = onChain()): Promise<Hex | null> {
+    return chainRead(() => chain.accountOf(providerNamehash));
+  },
+
+  /**
+   * The indexer's copy of the Escrow's counters for Providers with closed
+   * Jobs. A name not listed has none. Counters are as of the last scan.
+   */
+  reputations(providerNamehashes: Hex[]): Record<string, ReputationView> {
+    const out: Record<string, ReputationView> = {};
+    const get = db().prepare('SELECT * FROM market_reputation WHERE namehash = ?');
+    for (const h of providerNamehashes) {
+      const r = get.get(h.toLowerCase()) as MarketReputationRow | undefined;
+      out[h] = reputationView(
+        r
+          ? { jobsCompleted: r.jobs_completed, reviewCount: r.review_count, scoreSum: r.score_sum, disputesLost: r.disputes_lost }
+          : { jobsCompleted: 0, reviewCount: 0, scoreSum: 0, disputesLost: 0 },
+      );
+    }
+    return out;
+  },
+
+  /** Providers with closed Jobs, best average score first, then most Jobs completed. */
+  providers(limit: number, offset: number): { namehash: Hex; providerName: string | null; reputation: ReputationView }[] {
+    const rows = db()
+      .prepare(
+        `SELECT * FROM market_reputation
+         ORDER BY CASE WHEN review_count = 0 THEN -1.0 ELSE 1.0 * score_sum / review_count END DESC, jobs_completed DESC, namehash
+         LIMIT ? OFFSET ?`,
+      )
+      .all(limit, offset) as unknown as MarketReputationRow[];
+    const names = knownNames();
+    return rows.map((r) => ({
+      namehash: r.namehash as Hex,
+      providerName: names.get(r.namehash) ?? null,
+      reputation: reputationView({
+        jobsCompleted: r.jobs_completed,
+        reviewCount: r.review_count,
+        scoreSum: r.score_sum,
+        disputesLost: r.disputes_lost,
+      }),
+    }));
   },
 
   /** A Provider's Reviews, newest first. */

@@ -6,7 +6,7 @@ import { namehash, normalizeName, validLabel } from './names';
 export const JOB_STATUSES = ['Funded', 'Accepted', 'Declined', 'Refunded', 'Delivered', 'Released', 'Disputed', 'Ruled'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
-/** A Provider's public record. Counters mirror the Escrow's `reputationOf`. */
+/** A Provider's public record: the counters the Escrow wrote (`reputationOf`) and their average score. */
 export interface ReputationView {
   jobsCompleted: number;
   reviewCount: number;
@@ -95,7 +95,7 @@ export function memberNamehash(input: string, parent: string | null): { name: st
   return { name: full, hash: namehash(full) };
 }
 
-const intParam = (v: string | null, label: string, fallback: number, min: number, max: number): number | { error: string } => {
+export const intParam = (v: string | null, label: string, fallback: number, min: number, max: number): number | { error: string } => {
   if (v === null || v === '') return fallback;
   const n = Number(v);
   if (!Number.isInteger(n) || n < min || n > max) return { error: `${label} is a whole number from ${min} to ${max}.` };
@@ -133,6 +133,7 @@ export function parseJobSearch(params: URLSearchParams, parent: string | null): 
 
 export const reviewAuthor = (jobId: string | number | bigint) => `the Customer of Job #${jobId}`;
 
-export function reputationView(c: { jobsCompleted: number; reviewCount: number; scoreSum: number; disputesLost: number }): ReputationView {
+/** The Escrow's counters with the average score they give. */
+export function reputationView(c: Omit<ReputationView, 'averageScore'>): ReputationView {
   return { ...c, averageScore: c.reviewCount ? Math.round((c.scoreSum / c.reviewCount) * 100) / 100 : null };
 }
