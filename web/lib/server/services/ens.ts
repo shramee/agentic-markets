@@ -12,6 +12,7 @@ import {
   defineChain,
   encodeFunctionData,
   http,
+  isAddressEqual,
   keccak256,
   parseAbi,
   stringToBytes,
@@ -118,7 +119,12 @@ async function send(to: Hex, data: Hex): Promise<Hex> {
           await sleep(1000 * (sent + 1));
           continue;
         }
-        if (NONCE_RACE.test(message) && signed < 4) break;
+        if (NONCE_RACE.test(message)) {
+          // The nonce may be gone because this very transaction landed.
+          const hash = keccak256(serializedTransaction);
+          if (await ens().pub.getTransactionReceipt({ hash }).catch(() => null)) return hash;
+          if (signed < 4) break;
+        }
         throw err;
       }
     }
@@ -137,6 +143,17 @@ function write(to: Hex, data: Hex): Promise<Hex> {
   });
   writes = next;
   return next;
+}
+
+/**
+ * What registering a label for `owner` takes, given the registry's state.
+ * A name already held by `owner` is a registration whose records did not
+ * land: it resumes with the records alone. A reserved name has no holder to
+ * match, so it never resumes.
+ */
+export function registerPlan(owner: Hex | null, taken: boolean, holder: Hex | null): 'register' | 'records' | 'taken' {
+  if (!taken) return 'register';
+  return owner && holder && isAddressEqual(owner, holder) ? 'records' : 'taken';
 }
 
 /** The label of a name directly under the parent, or null. */
@@ -165,23 +182,38 @@ export const EnsService = {
   /**
    * Register `<label>.<parent>` and write its records. With an owner, the name
    * is an ERC-1155 token held by that address and its `addr` record points at
-   * it. Without one, the name is reserved: no holder and no `addr` record.
+   * it, and a call for a name the owner already holds writes only the records.
+   * Without one, the name is reserved: no holder and no `addr` record. The
+   * records write is retried within the call, since only an owned name resumes.
    */
   async register(label: string, owner: Hex | null, texts: Record<string, string>): Promise<string> {
     if (!validLabel(label)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
     const e = ensEnv();
     const name = subname(label, e.parent);
-    if (await EnsService.isTaken(label)) throw new Error(`${name} is taken.`);
-    await write(
-      e.registry,
-      encodeFunctionData({
-        abi: registryAbi,
-        functionName: 'register',
-        args: [label, owner ?? zeroAddress, zeroAddress, e.resolver, owner ? OWNER_ROLES : 0n, NEVER_EXPIRES],
-      }),
-    );
-    await write(e.resolver, encodeFunctionData({ abi: resolverAbi, functionName: 'multicall', args: [recordCalls(name, owner, texts)] }));
-    return name;
+    const [taken, holder] = await Promise.all([EnsService.isTaken(label), EnsService.owner(label)]);
+    const plan = registerPlan(owner, taken, holder);
+    if (plan === 'taken') throw new Error(`${name} is taken.`);
+    if (plan === 'register') {
+      await write(
+        e.registry,
+        encodeFunctionData({
+          abi: registryAbi,
+          functionName: 'register',
+          args: [label, owner ?? zeroAddress, zeroAddress, e.resolver, owner ? OWNER_ROLES : 0n, NEVER_EXPIRES],
+        }),
+      );
+    }
+    // The setters are operator-only and idempotent, so a repeat is harmless.
+    const records = encodeFunctionData({ abi: resolverAbi, functionName: 'multicall', args: [recordCalls(name, owner, texts)] });
+    for (let i = 0; ; i++) {
+      try {
+        await write(e.resolver, records);
+        return name;
+      } catch (err) {
+        if (i >= 2) throw err;
+        await sleep(5000);
+      }
+    }
   },
 
   async resolve(input: string): Promise<Resolved | null> {

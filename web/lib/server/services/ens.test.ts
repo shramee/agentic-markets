@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { OWNER_ROLES, labelId, recordCalls } from './ens';
+import { OWNER_ROLES, labelId, recordCalls, registerPlan } from './ens';
 
 const name = 'operator.agent.mistcash.eth';
 const operator = '0x02E3759662E8465788db9b7b6A36CE4F42A508aB';
@@ -29,5 +29,27 @@ describe('registry ids and roles', () => {
 
   it("grants an owner the ETHRegistrar's roles: subregistry, resolver and transfer, with their admins", () => {
     expect(OWNER_ROLES).toBe(0x1110000000000000000000000000000001100000n);
+  });
+});
+
+describe('registerPlan', () => {
+  const other = '0x945D639e2f7Ae1a5da8a9817E07f7C499095F061';
+
+  it('registers a free name', () => {
+    expect(registerPlan(operator, false, null)).toBe('register');
+    expect(registerPlan(null, false, null)).toBe('register');
+  });
+
+  it('resumes with the records alone when the owner already holds the name', () => {
+    expect(registerPlan(operator, true, operator.toLowerCase() as `0x${string}`)).toBe('records');
+  });
+
+  it('refuses a name someone else holds', () => {
+    expect(registerPlan(operator, true, other)).toBe('taken');
+  });
+
+  it('never resumes a reserved name', () => {
+    expect(registerPlan(null, true, null)).toBe('taken');
+    expect(registerPlan(operator, true, null)).toBe('taken');
   });
 });
