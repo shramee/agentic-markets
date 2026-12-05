@@ -70,6 +70,8 @@ function read() {
     /** Decimals of native value inside the EVM: Hedera's tinybars are 8, while its RPC speaks 18. */
     nativeEvmDecimals: Number(opt('NATIVE_EVM_DECIMALS', chainId === 295 || chainId === 296 ? '8' : '18')),
     ens: readEns(),
+    /** The `MemberRegistry` on this chain; null until the marketplace is deployed. */
+    memberRegistry: (process.env.MARKET_REGISTRY_ADDRESS || null) as Hex | null,
     keySecret: need('KEY_ENCRYPTION_SECRET'),
     x402PayTo: (process.env.X402_PAY_TO || null) as Hex | null,
     databasePath: opt('DATABASE_PATH', path.resolve(process.cwd(), '.data/agents.db')),
