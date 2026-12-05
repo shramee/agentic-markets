@@ -21,14 +21,23 @@ import {MemberRegistry} from "./MemberRegistry.sol";
 ///   Delivered --acceptDelivery (Customer, within inspectionWindow)-->           Released
 ///   Delivered --requestRevision (Customer, within inspectionWindow, once)-->    Accepted
 ///   Delivered --release (anyone, after inspectionWindow)-->                     Released
+///   Delivered --dispute (Customer, within inspectionWindow)-->                  Disputed
+///   Disputed  --respond (Provider, within responseWindow, once)-->              Disputed
+///   Disputed  --rule (Committee, after a response or the responseWindow)-->     Ruled (split)
 ///
 /// A Revision restarts the delivery deadline from the moment it is asked, with
 /// the Job's own delivery time. A window is open up to and including its last
 /// second: the Provider can accept at `fundedAt + acceptWindow`, and the
 /// Customer can reclaim from one second later.
 ///
+/// A Dispute freezes the Job's funds: nothing releases or refunds a Disputed
+/// Job but a Ruling. The Committee rules once the Provider has responded or let
+/// the response window pass, with no deadline of its own.
+///
 /// Release pays the Provider the price less the Platform Fee: 25% of what goes
 /// to the Provider, rounded down, paid to `feeAddress`. Refunds carry no fee.
+/// A Ruling gives the Customer `customerBps` of the price, rounded down and
+/// with no fee, and pays the rest to the Provider less the Platform Fee.
 contract MarketEscrow is Ownable {
   using SafeERC20 for IERC20;
 
@@ -39,7 +48,9 @@ contract MarketEscrow is Ownable {
     Declined,
     Refunded,
     Delivered,
-    Released
+    Released,
+    Disputed,
+    Ruled
   }
 
   struct Job {
@@ -63,10 +74,21 @@ contract MarketEscrow is Ownable {
     bytes32 deliveryHash;
     /// @dev Hash of the sealed Revision note; zero until a Revision is asked.
     bytes32 revisionHash;
+    /// @dev Time the Customer opened the Dispute; zero without one.
+    uint64 disputedAt;
+    /// @dev The Ruling's share for the Customer in basis points. A Ruled Job
+    /// with zero here went fully to the Provider.
+    uint16 customerBps;
+    /// @dev Hash of the Customer's sealed Dispute statement.
+    bytes32 disputeHash;
+    /// @dev Hash of the Provider's sealed Dispute response; zero until given.
+    bytes32 responseHash;
   }
 
   /// @notice Platform Fee in basis points of whatever goes to the Provider.
   uint256 public constant FEE_BPS = 2_500;
+  /// @notice A whole Job in basis points: the largest Ruling share.
+  uint16 public constant MAX_BPS = 10_000;
   /// @notice Longest delivery time a Job can carry.
   uint64 public constant MAX_DELIVERY_TIME = 365 days;
 
@@ -76,9 +98,14 @@ contract MarketEscrow is Ownable {
   uint64 public immutable acceptWindow;
   /// @notice Seconds the Customer has to accept, revise or dispute a Delivery.
   uint64 public immutable inspectionWindow;
+  /// @notice Seconds the Provider has to respond to a Dispute.
+  uint64 public immutable responseWindow;
 
   /// @notice Receives the Platform Fee. Set by the owner.
   address public feeAddress;
+  /// @notice The Committee's account, the only sender that can rule on a
+  /// Dispute. Set by the owner.
+  address public committee;
 
   /// @notice Number of Jobs funded. Job ids run from 1 to `jobCount`.
   uint256 public jobCount;
@@ -101,7 +128,11 @@ contract MarketEscrow is Ownable {
   event DeliveryAccepted(uint256 indexed jobId);
   event RevisionRequested(uint256 indexed jobId, bytes32 revisionHash, uint64 deliverBy);
   event JobReleased(uint256 indexed jobId, address indexed provider, uint256 amount, uint256 fee);
+  event JobDisputed(uint256 indexed jobId, bytes32 disputeHash, uint64 respondBy);
+  event DisputeResponded(uint256 indexed jobId, bytes32 responseHash);
+  event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason);
   event FeeAddressSet(address indexed feeAddress);
+  event CommitteeSet(address indexed committee);
 
   error ZeroAddress();
   error ZeroWindow();
@@ -121,20 +152,35 @@ contract MarketEscrow is Ownable {
   error RevisionUsed();
   error ZeroRevisionHash();
   error FeeAddressIsEscrow();
+  error ZeroDisputeHash();
+  error ZeroResponseHash();
+  error ResponseWindowClosed();
+  error ResponseWindowOpen();
+  error AlreadyResponded();
+  error NotCommittee();
+  error ShareTooLarge();
+  error EmptyReason();
 
   /// @dev The deployer owns the Escrow and receives the Platform Fee until the
   /// owner sets another fee address.
-  constructor(MemberRegistry registry_, IERC20 token_, uint64 acceptWindow_, uint64 inspectionWindow_)
-    Ownable(msg.sender)
-  {
+  constructor(
+    MemberRegistry registry_,
+    IERC20 token_,
+    uint64 acceptWindow_,
+    uint64 inspectionWindow_,
+    uint64 responseWindow_,
+    address committee_
+  ) Ownable(msg.sender) {
     if (address(registry_) == address(0) || address(token_) == address(0)) revert ZeroAddress();
-    if (acceptWindow_ == 0 || inspectionWindow_ == 0) revert ZeroWindow();
+    if (acceptWindow_ == 0 || inspectionWindow_ == 0 || responseWindow_ == 0) revert ZeroWindow();
     registry = registry_;
     token = token_;
     acceptWindow = acceptWindow_;
     inspectionWindow = inspectionWindow_;
+    responseWindow = responseWindow_;
     feeAddress = msg.sender;
     emit FeeAddressSet(msg.sender);
+    _setCommittee(committee_);
   }
 
   /// @notice Set the address that receives the Platform Fee.
@@ -143,6 +189,12 @@ contract MarketEscrow is Ownable {
     if (newFeeAddress == address(this)) revert FeeAddressIsEscrow();
     feeAddress = newFeeAddress;
     emit FeeAddressSet(newFeeAddress);
+  }
+
+  /// @notice Set the Committee's account, which rules on every open and future
+  /// Dispute.
+  function setCommittee(address newCommittee) external onlyOwner {
+    _setCommittee(newCommittee);
   }
 
   /// @notice Fund a Job: pull `price` from the caller, the Customer key, and
@@ -175,7 +227,11 @@ contract MarketEscrow is Ownable {
       deliveredAt: 0,
       revised: false,
       deliveryHash: bytes32(0),
-      revisionHash: bytes32(0)
+      revisionHash: bytes32(0),
+      disputedAt: 0,
+      customerBps: 0,
+      disputeHash: bytes32(0),
+      responseHash: bytes32(0)
     });
 
     emit JobFunded(jobId, providerName, provider, msg.sender, price, deliveryTime, briefHash);
@@ -196,7 +252,7 @@ contract MarketEscrow is Ownable {
     Job storage job = _openForProvider(jobId);
     job.status = Status.Declined;
     emit JobDeclined(jobId);
-    _refund(jobId, job);
+    _refund(jobId, job, job.price);
   }
 
   /// @notice The Customer takes the full price back after the Provider let the
@@ -212,7 +268,7 @@ contract MarketEscrow is Ownable {
       revert WrongStatus(job.status);
     }
     job.status = Status.Refunded;
-    _refund(jobId, job);
+    _refund(jobId, job, job.price);
   }
 
   /// @notice The Provider submits a Delivery by the delivery deadline, which
@@ -261,6 +317,54 @@ contract MarketEscrow is Ownable {
     _release(jobId, job);
   }
 
+  /// @notice The Customer disputes the latest Delivery, which freezes the
+  /// Job's funds until the Committee rules.
+  /// @param disputeHash Hash of the sealed Dispute statement stored off chain.
+  function dispute(uint256 jobId, bytes32 disputeHash) external {
+    Job storage job = _inInspection(jobId);
+    if (disputeHash == bytes32(0)) revert ZeroDisputeHash();
+    job.status = Status.Disputed;
+    job.disputedAt = uint64(block.timestamp);
+    job.disputeHash = disputeHash;
+    emit JobDisputed(jobId, disputeHash, uint64(respondBy(jobId)));
+  }
+
+  /// @notice The Provider answers a Dispute once, within the response window.
+  /// @param responseHash Hash of the sealed Dispute response stored off chain.
+  function respond(uint256 jobId, bytes32 responseHash) external {
+    Job storage job = _jobs[jobId];
+    if (job.status != Status.Disputed) revert WrongStatus(job.status);
+    if (msg.sender != job.provider) revert NotProvider();
+    if (block.timestamp > respondBy(jobId)) revert ResponseWindowClosed();
+    if (responseHash == bytes32(0)) revert ZeroResponseHash();
+    if (job.responseHash != bytes32(0)) revert AlreadyResponded();
+    job.responseHash = responseHash;
+    emit DisputeResponded(jobId, responseHash);
+  }
+
+  /// @notice The Committee rules on a Dispute: `customerBps` of the price goes
+  /// back to the Customer with no fee, and the rest to the Provider less the
+  /// Platform Fee. It can rule once the Provider has responded or the
+  /// response window has passed.
+  /// @param customerBps The Customer's share in basis points, up to `MAX_BPS`.
+  /// @param reason The Ruling's public reason.
+  function rule(uint256 jobId, uint16 customerBps, string calldata reason) external {
+    if (msg.sender != committee) revert NotCommittee();
+    Job storage job = _jobs[jobId];
+    if (job.status != Status.Disputed) revert WrongStatus(job.status);
+    if (job.responseHash == bytes32(0) && block.timestamp <= respondBy(jobId)) {
+      revert ResponseWindowOpen();
+    }
+    if (bytes(reason).length == 0) revert EmptyReason();
+    (uint256 toCustomer, uint256 toProvider) = rulingSplit(job.price, customerBps);
+
+    job.status = Status.Ruled;
+    job.customerBps = customerBps;
+    emit JobRuled(jobId, customerBps, reason);
+    if (toCustomer != 0) _refund(jobId, job, toCustomer);
+    if (toProvider != 0) _payProvider(jobId, job, toProvider);
+  }
+
   /// @notice A Job's terms and state.
   function getJob(uint256 jobId) external view returns (Job memory) {
     return _jobs[jobId];
@@ -275,6 +379,23 @@ contract MarketEscrow is Ownable {
   /// Delivery of `jobId`.
   function inspectBy(uint256 jobId) public view returns (uint256) {
     return uint256(_jobs[jobId].deliveredAt) + inspectionWindow;
+  }
+
+  /// @notice Last second the Provider can respond to the Dispute on `jobId`.
+  function respondBy(uint256 jobId) public view returns (uint256) {
+    return uint256(_jobs[jobId].disputedAt) + responseWindow;
+  }
+
+  /// @notice Split a Ruling on `price` into the Customer's share, rounded
+  /// down, and the Provider's share before the Platform Fee.
+  function rulingSplit(uint256 price, uint16 customerBps)
+    public
+    pure
+    returns (uint256 toCustomer, uint256 toProvider)
+  {
+    if (customerBps > MAX_BPS) revert ShareTooLarge();
+    toCustomer = price * customerBps / MAX_BPS;
+    toProvider = price - toCustomer;
   }
 
   /// @notice Split `amount` bound for a Provider into what the Provider
@@ -311,8 +432,15 @@ contract MarketEscrow is Ownable {
     if (fee != 0) token.safeTransfer(feeAddress, fee);
   }
 
-  function _refund(uint256 jobId, Job storage job) private {
-    emit JobRefunded(jobId, job.customer, job.price);
-    token.safeTransfer(job.customer, job.price);
+  /// @dev Pays `amount` of a Job back to its Customer, with no fee.
+  function _refund(uint256 jobId, Job storage job, uint256 amount) private {
+    emit JobRefunded(jobId, job.customer, amount);
+    token.safeTransfer(job.customer, amount);
+  }
+
+  function _setCommittee(address newCommittee) private {
+    if (newCommittee == address(0)) revert ZeroAddress();
+    committee = newCommittee;
+    emit CommitteeSet(newCommittee);
   }
 }

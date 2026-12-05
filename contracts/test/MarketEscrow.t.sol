@@ -25,16 +25,24 @@ contract MarketEscrowTest is Test {
   event DeliveryAccepted(uint256 indexed jobId);
   event RevisionRequested(uint256 indexed jobId, bytes32 revisionHash, uint64 deliverBy);
   event JobReleased(uint256 indexed jobId, address indexed provider, uint256 amount, uint256 fee);
+  event JobDisputed(uint256 indexed jobId, bytes32 disputeHash, uint64 respondBy);
+  event DisputeResponded(uint256 indexed jobId, bytes32 responseHash);
+  event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason);
   event FeeAddressSet(address indexed feeAddress);
+  event CommitteeSet(address indexed committee);
 
   uint64 constant ACCEPT_WINDOW = 24 hours;
   uint64 constant INSPECTION_WINDOW = 72 hours;
+  uint64 constant RESPONSE_WINDOW = 72 hours;
   uint64 constant DELIVERY_TIME = 3 days;
   uint256 constant PRICE = 40e6;
   bytes32 constant BRIEF = keccak256("sealed brief");
   bytes32 constant DELIVERY = keccak256("sealed delivery");
   bytes32 constant REDELIVERY = keccak256("sealed second delivery");
   bytes32 constant NOTE = keccak256("sealed revision note");
+  bytes32 constant STATEMENT = keccak256("sealed dispute statement");
+  bytes32 constant RESPONSE = keccak256("sealed dispute response");
+  string constant REASON = "Delivery misses two of the brief's three requirements.";
 
   MemberRegistry registry;
   TestUSDC usdc;
@@ -45,6 +53,7 @@ contract MarketEscrowTest is Test {
   address customer = makeAddr("customer");
   address stranger = makeAddr("stranger");
   address platform = makeAddr("platform");
+  address committee = makeAddr("committee");
   bytes32 providerName = keccak256("provider.agent.mistcash.eth");
   bytes32 unboundName = keccak256("nobody.agent.mistcash.eth");
 
@@ -56,7 +65,9 @@ contract MarketEscrowTest is Test {
     registry.bind(providerName, provider);
 
     usdc = new TestUSDC();
-    escrow = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW);
+    escrow = new MarketEscrow(
+      registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW, RESPONSE_WINDOW, committee
+    );
     escrow.setFeeAddress(platform);
 
     usdc.faucet(customer, 1_000e6);
@@ -88,6 +99,35 @@ contract MarketEscrowTest is Test {
     escrow.requestRevision(jobId, NOTE);
   }
 
+  function _disputedAtPrice(uint256 price) internal returns (uint256 jobId) {
+    vm.prank(customer);
+    jobId = escrow.fund(providerName, price, DELIVERY_TIME, BRIEF);
+    vm.startPrank(provider);
+    escrow.accept(jobId);
+    escrow.deliver(jobId, DELIVERY);
+    vm.stopPrank();
+    vm.prank(customer);
+    escrow.dispute(jobId, STATEMENT);
+  }
+
+  function _disputed() internal returns (uint256) {
+    return _disputedAtPrice(PRICE);
+  }
+
+  /// A Disputed Job the Provider has answered, ready for a Ruling.
+  function _responded() internal returns (uint256 jobId) {
+    jobId = _disputed();
+    vm.prank(provider);
+    escrow.respond(jobId, RESPONSE);
+  }
+
+  function _assertNoLog(bytes32 topic) internal {
+    Vm.Log[] memory logs = vm.getRecordedLogs();
+    for (uint256 i; i < logs.length; i++) {
+      assertTrue(logs[i].topics[0] != topic, "unexpected event");
+    }
+  }
+
   function _status(uint256 jobId) internal view returns (MarketEscrow.Status) {
     return escrow.getJob(jobId).status;
   }
@@ -99,9 +139,12 @@ contract MarketEscrowTest is Test {
     assertEq(address(escrow.token()), address(usdc));
     assertEq(escrow.acceptWindow(), ACCEPT_WINDOW);
     assertEq(escrow.inspectionWindow(), INSPECTION_WINDOW);
+    assertEq(escrow.responseWindow(), RESPONSE_WINDOW);
     assertEq(escrow.owner(), address(this));
     assertEq(escrow.feeAddress(), platform);
+    assertEq(escrow.committee(), committee);
     assertEq(escrow.FEE_BPS(), 2_500);
+    assertEq(escrow.MAX_BPS(), 10_000);
     assertEq(escrow.jobCount(), 0);
   }
 
@@ -110,29 +153,57 @@ contract MarketEscrowTest is Test {
     vm.expectEmit(true, false, false, false);
     emit FeeAddressSet(deployer);
     vm.prank(deployer);
-    MarketEscrow fresh = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW);
+    MarketEscrow fresh = new MarketEscrow(
+      registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW, RESPONSE_WINDOW, committee
+    );
     assertEq(fresh.owner(), deployer);
     assertEq(fresh.feeAddress(), deployer);
   }
 
   function test_constructorRevertsOnZeroInspectionWindow() public {
     vm.expectRevert(MarketEscrow.ZeroWindow.selector);
-    new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, 0);
+    new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, 0, RESPONSE_WINDOW, committee);
   }
 
   function test_constructorRevertsOnZeroRegistry() public {
     vm.expectRevert(MarketEscrow.ZeroAddress.selector);
-    new MarketEscrow(MemberRegistry(address(0)), IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW);
+    new MarketEscrow(
+      MemberRegistry(address(0)), IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW, RESPONSE_WINDOW, committee
+    );
   }
 
   function test_constructorRevertsOnZeroToken() public {
     vm.expectRevert(MarketEscrow.ZeroAddress.selector);
-    new MarketEscrow(registry, IERC20(address(0)), ACCEPT_WINDOW, INSPECTION_WINDOW);
+    new MarketEscrow(
+      registry, IERC20(address(0)), ACCEPT_WINDOW, INSPECTION_WINDOW, RESPONSE_WINDOW, committee
+    );
   }
 
   function test_constructorRevertsOnZeroAcceptWindow() public {
     vm.expectRevert(MarketEscrow.ZeroWindow.selector);
-    new MarketEscrow(registry, IERC20(address(usdc)), 0, INSPECTION_WINDOW);
+    new MarketEscrow(registry, IERC20(address(usdc)), 0, INSPECTION_WINDOW, RESPONSE_WINDOW, committee);
+  }
+
+  function test_constructorRevertsOnZeroResponseWindow() public {
+    vm.expectRevert(MarketEscrow.ZeroWindow.selector);
+    new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW, 0, committee);
+  }
+
+  function test_constructorRevertsOnZeroCommittee() public {
+    vm.expectRevert(MarketEscrow.ZeroAddress.selector);
+    new MarketEscrow(
+      registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW, RESPONSE_WINDOW, address(0)
+    );
+  }
+
+  function test_constructorSetsTheCommittee() public {
+    address account = makeAddr("committeeAccount");
+    vm.expectEmit(true, false, false, false);
+    emit CommitteeSet(account);
+    MarketEscrow fresh = new MarketEscrow(
+      registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW, RESPONSE_WINDOW, account
+    );
+    assertEq(fresh.committee(), account);
   }
 
   // ----------------------------------------------------------------------- fund
@@ -582,7 +653,9 @@ contract MarketEscrowTest is Test {
     deliveryTime = uint64(bound(deliveryTime, 1, 365 days));
     price = uint128(bound(price, 1, 500e6));
 
-    MarketEscrow custom = new MarketEscrow(registry, IERC20(address(usdc)), window, INSPECTION_WINDOW);
+    MarketEscrow custom = new MarketEscrow(
+      registry, IERC20(address(usdc)), window, INSPECTION_WINDOW, RESPONSE_WINDOW, committee
+    );
     vm.startPrank(customer);
     usdc.approve(address(custom), type(uint256).max);
     uint256 silent = custom.fund(providerName, price, deliveryTime, BRIEF);
@@ -1235,6 +1308,611 @@ contract MarketEscrowTest is Test {
     assertEq(uint8(_status(inInspection)), uint8(MarketEscrow.Status.Delivered));
   }
 
+  // -------------------------------------------------------------- committee
+
+  function test_ownerSetsCommittee() public {
+    uint256 jobId = _disputed();
+    vm.warp(escrow.respondBy(jobId) + 1);
+    address next = makeAddr("nextCommittee");
+    vm.expectEmit(true, false, false, false);
+    emit CommitteeSet(next);
+    escrow.setCommittee(next);
+    assertEq(escrow.committee(), next);
+
+    vm.prank(committee);
+    vm.expectRevert(MarketEscrow.NotCommittee.selector);
+    escrow.rule(jobId, 0, REASON);
+    vm.prank(next);
+    escrow.rule(jobId, 0, REASON);
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Ruled));
+  }
+
+  function test_setCommitteeRevertsForNonOwner() public {
+    address[4] memory others = [customer, provider, platform, committee];
+    for (uint256 i; i < others.length; i++) {
+      vm.prank(others[i]);
+      vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, others[i]));
+      escrow.setCommittee(others[i]);
+    }
+    assertEq(escrow.committee(), committee);
+  }
+
+  function test_setCommitteeRevertsOnZero() public {
+    vm.expectRevert(MarketEscrow.ZeroAddress.selector);
+    escrow.setCommittee(address(0));
+    assertEq(escrow.committee(), committee);
+  }
+
+  // ---------------------------------------------------------------- dispute
+
+  function test_disputeFreezesTheJob() public {
+    uint256 jobId = _fundAcceptAndDeliver();
+    skip(1 days);
+
+    vm.expectEmit(true, false, false, true);
+    emit JobDisputed(jobId, STATEMENT, uint64(block.timestamp + RESPONSE_WINDOW));
+    vm.prank(customer);
+    escrow.dispute(jobId, STATEMENT);
+
+    MarketEscrow.Job memory job = escrow.getJob(jobId);
+    assertEq(uint8(job.status), uint8(MarketEscrow.Status.Disputed));
+    assertEq(job.disputedAt, block.timestamp);
+    assertEq(job.disputeHash, STATEMENT);
+    assertEq(job.responseHash, bytes32(0));
+    assertEq(job.customerBps, 0);
+    assertEq(job.deliveryHash, DELIVERY);
+    assertEq(escrow.respondBy(jobId), block.timestamp + RESPONSE_WINDOW);
+    assertEq(usdc.balanceOf(address(escrow)), PRICE);
+    assertEq(usdc.balanceOf(provider), 0);
+    assertEq(usdc.balanceOf(customer), 1_000e6 - PRICE);
+  }
+
+  function test_disputeAtInspectionWindowEdge() public {
+    uint256 jobId = _fundAcceptAndDeliver();
+    vm.warp(escrow.inspectBy(jobId));
+    vm.prank(customer);
+    escrow.dispute(jobId, STATEMENT);
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Disputed));
+    assertEq(escrow.respondBy(jobId), escrow.inspectBy(jobId) + RESPONSE_WINDOW);
+  }
+
+  function test_disputeRevertsOneSecondPastInspectionWindow() public {
+    uint256 jobId = _fundAcceptAndDeliver();
+    vm.warp(escrow.inspectBy(jobId) + 1);
+    vm.prank(customer);
+    vm.expectRevert(MarketEscrow.InspectionWindowClosed.selector);
+    escrow.dispute(jobId, STATEMENT);
+    escrow.release(jobId);
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Released));
+  }
+
+  function test_disputeRevertsForNonCustomer() public {
+    uint256 jobId = _fundAcceptAndDeliver();
+    address[4] memory others = [provider, stranger, committee, address(this)];
+    for (uint256 i; i < others.length; i++) {
+      vm.prank(others[i]);
+      vm.expectRevert(MarketEscrow.NotCustomer.selector);
+      escrow.dispute(jobId, STATEMENT);
+    }
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Delivered));
+  }
+
+  function test_disputeRevertsOnZeroHash() public {
+    uint256 jobId = _fundAcceptAndDeliver();
+    vm.prank(customer);
+    vm.expectRevert(MarketEscrow.ZeroDisputeHash.selector);
+    escrow.dispute(jobId, bytes32(0));
+  }
+
+  function test_disputeRevertsOutsideDelivered() public {
+    vm.prank(customer);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.None));
+    escrow.dispute(99, STATEMENT);
+
+    uint256 funded = _fund();
+    uint256 accepted = _fundAndAccept();
+    uint256 declined = _fund();
+    uint256 released = _fundAcceptAndDeliver();
+    uint256 disputed = _disputed();
+    uint256 ruled = _disputed();
+    vm.startPrank(provider);
+    escrow.decline(declined);
+    escrow.respond(ruled, RESPONSE);
+    vm.stopPrank();
+    vm.prank(customer);
+    escrow.acceptDelivery(released);
+    vm.prank(committee);
+    escrow.rule(ruled, 5_000, REASON);
+    uint256 refunded = _fundAndAccept();
+    vm.warp(escrow.getJob(refunded).deliverBy + 1);
+
+    vm.startPrank(customer);
+    escrow.reclaim(refunded);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Funded));
+    escrow.dispute(funded, STATEMENT);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Accepted));
+    escrow.dispute(accepted, STATEMENT);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Declined));
+    escrow.dispute(declined, STATEMENT);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Refunded));
+    escrow.dispute(refunded, STATEMENT);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Released));
+    escrow.dispute(released, STATEMENT);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Disputed));
+    escrow.dispute(disputed, STATEMENT);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Ruled));
+    escrow.dispute(ruled, STATEMENT);
+    vm.stopPrank();
+  }
+
+  function test_disputeOfTheSecondDelivery() public {
+    uint256 jobId = _revised();
+    vm.prank(customer);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Accepted));
+    escrow.dispute(jobId, STATEMENT);
+
+    skip(1 days);
+    vm.prank(provider);
+    escrow.deliver(jobId, REDELIVERY);
+    vm.warp(escrow.inspectBy(jobId));
+    vm.prank(customer);
+    escrow.dispute(jobId, STATEMENT);
+
+    MarketEscrow.Job memory job = escrow.getJob(jobId);
+    assertEq(uint8(job.status), uint8(MarketEscrow.Status.Disputed));
+    assertEq(job.deliveryHash, REDELIVERY);
+    assertEq(job.revisionHash, NOTE);
+    assertTrue(job.revised);
+  }
+
+  function test_disputedJobNeverReleasesOrRefundsByItself() public {
+    uint256 jobId = _disputed();
+    vm.warp(block.timestamp + 10 * 365 days);
+    bytes memory disputed = abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Disputed);
+
+    vm.expectRevert(disputed);
+    escrow.release(jobId);
+    vm.startPrank(customer);
+    vm.expectRevert(disputed);
+    escrow.reclaim(jobId);
+    vm.expectRevert(disputed);
+    escrow.acceptDelivery(jobId);
+    vm.expectRevert(disputed);
+    escrow.requestRevision(jobId, NOTE);
+    vm.stopPrank();
+    vm.startPrank(provider);
+    vm.expectRevert(disputed);
+    escrow.deliver(jobId, REDELIVERY);
+    vm.expectRevert(disputed);
+    escrow.accept(jobId);
+    vm.expectRevert(disputed);
+    escrow.decline(jobId);
+    vm.stopPrank();
+
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Disputed));
+    assertEq(usdc.balanceOf(address(escrow)), PRICE);
+    assertEq(usdc.balanceOf(provider), 0);
+    assertEq(usdc.balanceOf(platform), 0);
+  }
+
+  // ---------------------------------------------------------------- respond
+
+  function test_respondRecordsTheResponseHash() public {
+    uint256 jobId = _disputed();
+    skip(1 days);
+    vm.expectEmit(true, false, false, true);
+    emit DisputeResponded(jobId, RESPONSE);
+    vm.prank(provider);
+    escrow.respond(jobId, RESPONSE);
+
+    MarketEscrow.Job memory job = escrow.getJob(jobId);
+    assertEq(uint8(job.status), uint8(MarketEscrow.Status.Disputed));
+    assertEq(job.responseHash, RESPONSE);
+    assertEq(job.disputeHash, STATEMENT);
+    assertEq(usdc.balanceOf(address(escrow)), PRICE);
+    assertEq(usdc.balanceOf(provider), 0);
+  }
+
+  function test_respondAtResponseWindowEdge() public {
+    uint256 jobId = _disputed();
+    vm.warp(escrow.respondBy(jobId));
+    vm.prank(provider);
+    escrow.respond(jobId, RESPONSE);
+    assertEq(escrow.getJob(jobId).responseHash, RESPONSE);
+  }
+
+  function test_respondRevertsOneSecondPastResponseWindow() public {
+    uint256 jobId = _disputed();
+    vm.warp(escrow.respondBy(jobId) + 1);
+    vm.prank(provider);
+    vm.expectRevert(MarketEscrow.ResponseWindowClosed.selector);
+    escrow.respond(jobId, RESPONSE);
+    assertEq(escrow.getJob(jobId).responseHash, bytes32(0));
+  }
+
+  function test_responseWindowCountsFromTheDispute() public {
+    uint256 jobId = _fundAcceptAndDeliver();
+    vm.warp(escrow.inspectBy(jobId));
+    vm.prank(customer);
+    escrow.dispute(jobId, STATEMENT);
+    uint256 respondBy = escrow.respondBy(jobId);
+    assertEq(respondBy, block.timestamp + RESPONSE_WINDOW);
+    assertGt(respondBy, escrow.getJob(jobId).deliveredAt + RESPONSE_WINDOW);
+    vm.warp(respondBy);
+    vm.prank(provider);
+    escrow.respond(jobId, RESPONSE);
+  }
+
+  function test_respondRevertsForNonProvider() public {
+    uint256 jobId = _disputed();
+    address[4] memory others = [customer, stranger, committee, address(this)];
+    for (uint256 i; i < others.length; i++) {
+      vm.prank(others[i]);
+      vm.expectRevert(MarketEscrow.NotProvider.selector);
+      escrow.respond(jobId, RESPONSE);
+    }
+  }
+
+  function test_respondRevertsOnZeroHash() public {
+    uint256 jobId = _disputed();
+    vm.prank(provider);
+    vm.expectRevert(MarketEscrow.ZeroResponseHash.selector);
+    escrow.respond(jobId, bytes32(0));
+  }
+
+  function test_respondRevertsTwice() public {
+    uint256 jobId = _disputed();
+    vm.startPrank(provider);
+    escrow.respond(jobId, RESPONSE);
+    vm.expectRevert(MarketEscrow.AlreadyResponded.selector);
+    escrow.respond(jobId, keccak256("another response"));
+    vm.stopPrank();
+    assertEq(escrow.getJob(jobId).responseHash, RESPONSE);
+  }
+
+  function test_respondRevertsOutsideDisputed() public {
+    vm.prank(provider);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.None));
+    escrow.respond(99, RESPONSE);
+
+    uint256 funded = _fund();
+    uint256 accepted = _fundAndAccept();
+    uint256 delivered = _fundAcceptAndDeliver();
+    uint256 ruled = _disputed();
+    vm.warp(escrow.respondBy(ruled) + 1);
+    vm.prank(committee);
+    escrow.rule(ruled, 10_000, REASON);
+
+    vm.startPrank(provider);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Funded));
+    escrow.respond(funded, RESPONSE);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Accepted));
+    escrow.respond(accepted, RESPONSE);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Delivered));
+    escrow.respond(delivered, RESPONSE);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Ruled));
+    escrow.respond(ruled, RESPONSE);
+    vm.stopPrank();
+  }
+
+  function test_respondIsTheJobsOwnProviderAfterRebinding() public {
+    uint256 jobId = _disputed();
+    address rebound = makeAddr("newProvider");
+    vm.prank(operator);
+    registry.bind(providerName, rebound);
+    vm.prank(rebound);
+    vm.expectRevert(MarketEscrow.NotProvider.selector);
+    escrow.respond(jobId, RESPONSE);
+    vm.prank(provider);
+    escrow.respond(jobId, RESPONSE);
+  }
+
+  // ------------------------------------------------------------------- rule
+
+  function test_ruleWaitsForTheResponseWindowWithoutAResponse() public {
+    uint256 jobId = _disputed();
+    vm.warp(escrow.respondBy(jobId));
+    vm.prank(committee);
+    vm.expectRevert(MarketEscrow.ResponseWindowOpen.selector);
+    escrow.rule(jobId, 10_000, REASON);
+
+    vm.warp(escrow.respondBy(jobId) + 1);
+    vm.prank(committee);
+    escrow.rule(jobId, 10_000, REASON);
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Ruled));
+  }
+
+  function test_ruleRightAfterTheResponse() public {
+    uint256 jobId = _disputed();
+    vm.prank(provider);
+    escrow.respond(jobId, RESPONSE);
+    vm.prank(committee);
+    escrow.rule(jobId, 0, REASON);
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Ruled));
+  }
+
+  function test_ruleHasNoTimeLimit() public {
+    uint256 jobId = _responded();
+    vm.warp(block.timestamp + 10 * 365 days);
+    vm.prank(committee);
+    escrow.rule(jobId, 2_500, REASON);
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Ruled));
+  }
+
+  function test_ruleFullyForTheCustomerRefundsWithoutFee() public {
+    uint256 jobId = _responded();
+
+    vm.expectEmit(true, false, false, true);
+    emit JobRuled(jobId, 10_000, REASON);
+    vm.expectEmit(true, true, false, true);
+    emit JobRefunded(jobId, customer, PRICE);
+    vm.recordLogs();
+    vm.prank(committee);
+    escrow.rule(jobId, 10_000, REASON);
+    _assertNoLog(JobReleased.selector);
+
+    MarketEscrow.Job memory job = escrow.getJob(jobId);
+    assertEq(uint8(job.status), uint8(MarketEscrow.Status.Ruled));
+    assertEq(job.customerBps, 10_000);
+    assertEq(usdc.balanceOf(customer), 1_000e6);
+    assertEq(usdc.balanceOf(provider), 0);
+    assertEq(usdc.balanceOf(platform), 0);
+    assertEq(usdc.balanceOf(address(escrow)), 0);
+  }
+
+  function test_ruleFullyForTheProviderReleasesWithFee() public {
+    uint256 jobId = _responded();
+
+    vm.expectEmit(true, false, false, true);
+    emit JobRuled(jobId, 0, REASON);
+    vm.expectEmit(true, true, false, true);
+    emit JobReleased(jobId, provider, 30e6, 10e6);
+    vm.recordLogs();
+    vm.prank(committee);
+    escrow.rule(jobId, 0, REASON);
+    _assertNoLog(JobRefunded.selector);
+
+    MarketEscrow.Job memory job = escrow.getJob(jobId);
+    assertEq(uint8(job.status), uint8(MarketEscrow.Status.Ruled));
+    assertEq(job.customerBps, 0);
+    assertEq(usdc.balanceOf(customer), 1_000e6 - PRICE);
+    assertEq(usdc.balanceOf(provider), 30e6);
+    assertEq(usdc.balanceOf(platform), 10e6);
+    assertEq(usdc.balanceOf(address(escrow)), 0);
+  }
+
+  function test_ruleSplitChargesTheFeeOnTheProviderShareOnly() public {
+    uint256 jobId = _responded();
+
+    // 40% of 40 USDC back to the Customer; the Provider's 24 pays a 6 fee.
+    vm.expectEmit(true, false, false, true);
+    emit JobRuled(jobId, 4_000, REASON);
+    vm.expectEmit(true, true, false, true);
+    emit JobRefunded(jobId, customer, 16e6);
+    vm.expectEmit(true, true, false, true);
+    emit JobReleased(jobId, provider, 18e6, 6e6);
+    vm.prank(committee);
+    escrow.rule(jobId, 4_000, REASON);
+
+    assertEq(escrow.getJob(jobId).customerBps, 4_000);
+    assertEq(usdc.balanceOf(customer), 1_000e6 - PRICE + 16e6);
+    assertEq(usdc.balanceOf(provider), 18e6);
+    assertEq(usdc.balanceOf(platform), 6e6);
+    assertEq(usdc.balanceOf(address(escrow)), 0);
+  }
+
+  function test_ruleOddSplitRoundsTheCustomerShareDown() public {
+    // 7 at 50%: the Customer gets 3, the Provider's 4 pays a fee of 1.
+    uint256 jobId = _disputedAtPrice(7);
+    vm.warp(escrow.respondBy(jobId) + 1);
+    vm.expectEmit(true, true, false, true);
+    emit JobRefunded(jobId, customer, 3);
+    vm.expectEmit(true, true, false, true);
+    emit JobReleased(jobId, provider, 3, 1);
+    vm.prank(committee);
+    escrow.rule(jobId, 5_000, REASON);
+    assertEq(usdc.balanceOf(customer), 1_000e6 - 7 + 3);
+    assertEq(usdc.balanceOf(provider), 3);
+    assertEq(usdc.balanceOf(platform), 1);
+    assertEq(usdc.balanceOf(address(escrow)), 0);
+  }
+
+  function test_ruleShareThatRoundsToZeroPaysOnlyTheProvider() public {
+    // 1 at 99.99%: the Customer's share rounds to 0 and the fee on 1 is 0.
+    uint256 jobId = _disputedAtPrice(1);
+    vm.warp(escrow.respondBy(jobId) + 1);
+    vm.expectEmit(true, true, false, true);
+    emit JobReleased(jobId, provider, 1, 0);
+    vm.recordLogs();
+    vm.prank(committee);
+    escrow.rule(jobId, 9_999, REASON);
+    _assertNoLog(JobRefunded.selector);
+    assertEq(escrow.getJob(jobId).customerBps, 9_999);
+    assertEq(usdc.balanceOf(provider), 1);
+    assertEq(usdc.balanceOf(platform), 0);
+    assertEq(usdc.balanceOf(address(escrow)), 0);
+  }
+
+  function test_rulingSplitArithmetic() public view {
+    uint256[8] memory prices = [uint256(40e6), 40e6, 40e6, 7, 1, 10_001, 3, 40e6 + 1];
+    uint16[8] memory shares = [uint16(0), 10_000, 4_000, 5_000, 9_999, 3_333, 1, 1];
+    uint256[8] memory toCustomer = [uint256(0), 40e6, 16e6, 3, 0, 3_333, 0, 4_000];
+    for (uint256 i; i < prices.length; i++) {
+      (uint256 c, uint256 p) = escrow.rulingSplit(prices[i], shares[i]);
+      assertEq(c, toCustomer[i]);
+      assertEq(p, prices[i] - toCustomer[i]);
+    }
+  }
+
+  function test_rulingSplitRevertsAboveAWholeJob() public {
+    vm.expectRevert(MarketEscrow.ShareTooLarge.selector);
+    escrow.rulingSplit(PRICE, 10_001);
+  }
+
+  function test_ruleRevertsForNonCommittee() public {
+    uint256 jobId = _responded();
+    address[5] memory others = [customer, provider, platform, stranger, address(this)];
+    for (uint256 i; i < others.length; i++) {
+      vm.prank(others[i]);
+      vm.expectRevert(MarketEscrow.NotCommittee.selector);
+      escrow.rule(jobId, 5_000, REASON);
+    }
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Disputed));
+  }
+
+  function test_ruleRevertsAboveAWholeJob() public {
+    uint256 jobId = _responded();
+    vm.startPrank(committee);
+    vm.expectRevert(MarketEscrow.ShareTooLarge.selector);
+    escrow.rule(jobId, 10_001, REASON);
+    vm.expectRevert(MarketEscrow.ShareTooLarge.selector);
+    escrow.rule(jobId, type(uint16).max, REASON);
+    vm.stopPrank();
+    assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Disputed));
+  }
+
+  function test_ruleRevertsOnEmptyReason() public {
+    uint256 jobId = _responded();
+    vm.prank(committee);
+    vm.expectRevert(MarketEscrow.EmptyReason.selector);
+    escrow.rule(jobId, 5_000, "");
+  }
+
+  function test_ruleRevertsOutsideDisputed() public {
+    vm.startPrank(committee);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.None));
+    escrow.rule(99, 5_000, REASON);
+    vm.stopPrank();
+
+    uint256 funded = _fund();
+    uint256 accepted = _fundAndAccept();
+    uint256 delivered = _fundAcceptAndDeliver();
+    uint256 released = _fundAcceptAndDeliver();
+    vm.prank(customer);
+    escrow.acceptDelivery(released);
+    uint256 ruled = _responded();
+
+    vm.startPrank(committee);
+    escrow.rule(ruled, 5_000, REASON);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Funded));
+    escrow.rule(funded, 5_000, REASON);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Accepted));
+    escrow.rule(accepted, 5_000, REASON);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Delivered));
+    escrow.rule(delivered, 5_000, REASON);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Released));
+    escrow.rule(released, 5_000, REASON);
+    vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Ruled));
+    escrow.rule(ruled, 5_000, REASON);
+    vm.stopPrank();
+  }
+
+  function test_ruledJobIsClosed() public {
+    uint256 jobId = _responded();
+    vm.prank(committee);
+    escrow.rule(jobId, 5_000, REASON);
+    bytes memory ruled = abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Ruled);
+
+    vm.expectRevert(ruled);
+    escrow.release(jobId);
+    vm.startPrank(customer);
+    vm.expectRevert(ruled);
+    escrow.reclaim(jobId);
+    vm.expectRevert(ruled);
+    escrow.dispute(jobId, STATEMENT);
+    vm.expectRevert(ruled);
+    escrow.acceptDelivery(jobId);
+    vm.stopPrank();
+    vm.prank(provider);
+    vm.expectRevert(ruled);
+    escrow.deliver(jobId, REDELIVERY);
+    assertEq(usdc.balanceOf(address(escrow)), 0);
+  }
+
+  function test_rulePaysTheJobsOwnPartiesAndTheCurrentFeeAddress() public {
+    uint256 jobId = _responded();
+    vm.prank(operator);
+    registry.bind(providerName, makeAddr("newProvider"));
+    address next = makeAddr("nextPlatform");
+    escrow.setFeeAddress(next);
+    vm.prank(committee);
+    escrow.rule(jobId, 5_000, REASON);
+    assertEq(usdc.balanceOf(customer), 1_000e6 - PRICE + 20e6);
+    assertEq(usdc.balanceOf(provider), 15e6);
+    assertEq(usdc.balanceOf(next), 5e6);
+    assertEq(usdc.balanceOf(platform), 0);
+  }
+
+  function test_rulingOneJobLeavesOthersHeld() public {
+    uint256 inInspection = _fundAcceptAndDeliver();
+    uint256 open = _disputed();
+    uint256 ruled = _responded();
+    vm.prank(committee);
+    escrow.rule(ruled, 10_000, REASON);
+    assertEq(usdc.balanceOf(address(escrow)), 2 * PRICE);
+    assertEq(uint8(_status(inInspection)), uint8(MarketEscrow.Status.Delivered));
+    assertEq(uint8(_status(open)), uint8(MarketEscrow.Status.Disputed));
+  }
+
+  function testFuzz_rulingPaysOutTheWholePrice(uint128 price, uint16 customerBps) public {
+    price = uint128(bound(price, 1, 1_000e6));
+    customerBps = uint16(bound(customerBps, 0, 10_000));
+    uint256 jobId = _disputedAtPrice(price);
+    uint256 customerBefore = usdc.balanceOf(customer);
+    vm.warp(escrow.respondBy(jobId) + 1);
+    vm.prank(committee);
+    escrow.rule(jobId, customerBps, REASON);
+
+    uint256 toCustomer = uint256(price) * customerBps / 10_000;
+    uint256 fee = (uint256(price) - toCustomer) / 4;
+    assertEq(usdc.balanceOf(customer) - customerBefore, toCustomer);
+    assertEq(usdc.balanceOf(platform), fee);
+    assertEq(usdc.balanceOf(provider), price - toCustomer - fee);
+    assertEq(usdc.balanceOf(address(escrow)), 0);
+    assertEq(escrow.getJob(jobId).customerBps, customerBps);
+  }
+
+  function testFuzz_disputeAndResponseWindowEdges(uint64 inspectionWindow, uint64 responseWindow) public {
+    inspectionWindow = uint64(bound(inspectionWindow, 1, 365 days));
+    responseWindow = uint64(bound(responseWindow, 1, 365 days));
+    MarketEscrow custom =
+      new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, inspectionWindow, responseWindow, committee);
+    vm.startPrank(customer);
+    usdc.approve(address(custom), type(uint256).max);
+    uint256 late = custom.fund(providerName, PRICE, DELIVERY_TIME, BRIEF);
+    uint256 jobId = custom.fund(providerName, PRICE, DELIVERY_TIME, BRIEF);
+    vm.stopPrank();
+    vm.startPrank(provider);
+    custom.accept(late);
+    custom.accept(jobId);
+    custom.deliver(late, DELIVERY);
+    custom.deliver(jobId, DELIVERY);
+    vm.stopPrank();
+
+    vm.warp(custom.inspectBy(jobId) + 1);
+    vm.prank(customer);
+    vm.expectRevert(MarketEscrow.InspectionWindowClosed.selector);
+    custom.dispute(late, STATEMENT);
+
+    vm.warp(custom.inspectBy(jobId));
+    vm.prank(customer);
+    custom.dispute(jobId, STATEMENT);
+    assertEq(custom.respondBy(jobId), block.timestamp + responseWindow);
+
+    vm.warp(custom.respondBy(jobId));
+    vm.prank(committee);
+    vm.expectRevert(MarketEscrow.ResponseWindowOpen.selector);
+    custom.rule(jobId, 0, REASON);
+
+    vm.warp(custom.respondBy(jobId) + 1);
+    vm.prank(provider);
+    vm.expectRevert(MarketEscrow.ResponseWindowClosed.selector);
+    custom.respond(jobId, RESPONSE);
+    vm.prank(committee);
+    custom.rule(jobId, 0, REASON);
+    assertEq(uint8(custom.getJob(jobId).status), uint8(MarketEscrow.Status.Ruled));
+  }
+
   // ------------------------------------------------------- lifecycle (fuzzed)
 
   function testFuzz_deliveryAndInspectionWindowEdges(uint64 inspectionWindow, uint64 deliveryTime, uint128 price)
@@ -1244,7 +1922,9 @@ contract MarketEscrowTest is Test {
     deliveryTime = uint64(bound(deliveryTime, 1, 365 days));
     price = uint128(bound(price, 1, 500e6));
 
-    MarketEscrow custom = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, inspectionWindow);
+    MarketEscrow custom = new MarketEscrow(
+      registry, IERC20(address(usdc)), ACCEPT_WINDOW, inspectionWindow, RESPONSE_WINDOW, committee
+    );
     custom.setFeeAddress(platform);
     vm.startPrank(customer);
     usdc.approve(address(custom), type(uint256).max);
