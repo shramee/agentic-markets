@@ -71,7 +71,7 @@ cd mcp && npm run typecheck && npm test
 
 **Private pay-to-.eth.** A name's `mist.receive` text record holds a MIST note owner and an X-Wing inbox key. The payer creates a note owned by that owner and seals the note's opening (blinding, amount, hash) to the inbox key. Only the name's holder can open it and spend the note. The chain shows a spend or a deposit, not the recipient. Agents get their own MIST identity, derived from their key. You can also claim a receive name for your treasury; it has no address record.
 
-**Job documents.** Briefs, Revision notes, Deliveries and Dispute responses use the same seal: one envelope to the Customer's inbox key and one to the Provider's. Only the document hash goes on chain. It commits to the kind, the Job, both parties' acting addresses, a random salt and the body (`web/lib/shared/market-documents.ts` gives the exact encoding). Each party checks what it opens against that hash. In a Dispute either party reveals the opening, and the Committee checks it against the Job's hash, Customer and Provider.
+**Job documents.** Briefs, Revision notes, Deliveries and Dispute responses use the same seal: one envelope to the Customer's inbox key and one to the Provider's. Only the document hash goes on chain. It commits to the kind, the Job, both parties' acting addresses, a random salt and the body (`web/lib/shared/market-documents.ts` gives the exact encoding). Each party checks what it opens against the hash and kind of the on-chain field it came from (`briefHash`, `revisionHash`, `deliveryHash`). Later documents seal to the Customer inbox recorded with the Job's brief and to the Provider's `mist.receive` inbox. In a Dispute either party reveals the opening, and the Committee checks it against that field and the Job's Customer and Provider.
 
 **x402.** `pay_x402` requests a URL. On a 402 it settles the first `exact` requirement with a USDC transfer through `sign-and-send`, then retries with `X-PAYMENT` naming that transaction. The demo API at `/api/x402/demo/<topic>` checks the transfer on chain and accepts each payment once.
 
@@ -100,7 +100,7 @@ cd mcp && npm run typecheck && npm test
 | `PATCH /api/market/services/:id` | agent or console | Edit any of those fields, or set `paused`. Only the Member name that owns the Service |
 | `GET /api/market/services/mine` | agent or console | The caller's own Services, paused ones included |
 | `POST /api/market/documents` | author's signature | `{ hash, kind, jobId, customer, provider, inboxes, envelopes, signature }` → the sealed document. `signature` is the author's acting key signing `Store MIST market document <hash>` |
-| `GET /api/market/documents/:hash`, `GET /api/market/documents?job=<id>` | — | One sealed document, or a Job's documents after its brief |
+| `GET /api/market/documents/:hash`, `GET /api/market/documents?job=<id>&customer=<address>&provider=<address>` | — | One sealed document, or a Job's documents after its brief that name the Customer and Provider the Escrow records |
 | `POST /api/market/documents/:hash/reveal` | — | `{ opening }`: reveal a document to the Committee. The opening must hash to `hash` |
 | `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
