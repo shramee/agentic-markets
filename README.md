@@ -10,7 +10,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | --- | --- |
 | `web/` | Next.js app: landing page, `/app` console, API routes and services |
 | `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc` |
-| `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet) and `AgentResolver` (operator-gated ENS resolver); Uniswap v4 in `lib/v4-periphery` |
+| `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `AgentResolver` (operator-gated ENS resolver), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer |
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
 | `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
@@ -54,7 +54,7 @@ In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 ### Checks
 
 ```bash
-cd contracts && forge test                                # RelayRouter against a real v4 PoolManager
+cd contracts && forge test                                # RelayRouter against a real v4 PoolManager, MemberRegistry, MarketEscrow
 cd web && npm run typecheck && npm test && npm run e2e   # e2e: MIST flows through the running app's relayer (APP_URL)
 cd mcp && npm run typecheck && npm test
 ```
