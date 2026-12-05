@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
-import { WagmiProvider, useAccount, useConnect, useDisconnect, useSwitchChain, type State } from 'wagmi';
+import { WagmiProvider, useAccount, useConnect, useConnectors, useDisconnect, useSwitchChain, type State } from 'wagmi';
 import { Brand } from '@/components/Brand';
 import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
@@ -30,37 +30,40 @@ export function Console({ config, initialState }: { config: PublicConfig; initia
 
 function WalletButton() {
   const { address, isConnected, connector } = useAccount();
-  const { connect, connectors, isPending, error } = useConnect();
   const { disconnect } = useDisconnect();
-  const { config } = useMist();
-  if (isConnected && address) {
-    return (
-      <div className="row" style={{ gap: 8 }}>
-        <ChainTag />
-        <span className="mono" title={address}>
-          {short(address)}
-        </span>
-        <span className="faint" style={{ fontSize: 12 }}>
-          {connector?.id === DEV_WALLET_ID ? 'dev wallet' : connector?.name}
-        </span>
-        <button className="btn ghost sm" onClick={() => disconnect()}>
-          Disconnect
-        </button>
-      </div>
-    );
-  }
+  if (!isConnected || !address) return null;
   return (
     <div className="row" style={{ gap: 8 }}>
-      {error && (
-        <span className="wallet-ask" style={{ fontSize: 12, maxWidth: 280 }} title={error.message}>
-          {(error as { shortMessage?: string }).shortMessage ?? error.message}
-        </span>
-      )}
-      {connectors.map((c) => (
-        <button key={c.uid} className={`btn sm ${c.id === DEV_WALLET_ID ? 'ghost' : ''}`} disabled={isPending} onClick={() => connect({ connector: c })}>
-          {c.id === 'injected' ? 'Browser wallet' : c.name}
-        </button>
-      ))}
+      <ChainTag />
+      <span className="mono" title={address}>
+        {short(address)}
+      </span>
+      <span className="faint" style={{ fontSize: 12 }}>
+        {connector?.id === DEV_WALLET_ID ? 'dev wallet' : connector?.name}
+      </span>
+      <button className="btn ghost sm" onClick={() => disconnect()}>
+        Disconnect
+      </button>
+    </div>
+  );
+}
+
+/** One button per wallet. The generic injected connector shows only when no EIP-6963 wallet announced itself. */
+function ConnectButtons() {
+  const { connect, isPending, error } = useConnect();
+  const connectors = useConnectors();
+  const announced = connectors.some((c) => c.type === 'injected' && c.id !== 'injected' && c.id !== DEV_WALLET_ID);
+  const wallets = connectors.filter((c) => !(announced && c.id === 'injected'));
+  return (
+    <div className="stack-sm">
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        {wallets.map((c) => (
+          <button key={c.uid} className={`btn ${c.id === DEV_WALLET_ID ? 'ghost' : ''}`} disabled={isPending} onClick={() => connect({ connector: c })}>
+            {c.id === 'injected' ? 'Browser wallet' : c.name}
+          </button>
+        ))}
+      </div>
+      {error && <span className="wallet-ask" style={{ fontSize: 13 }}>{(error as { shortMessage?: string }).shortMessage ?? error.message}</span>}
     </div>
   );
 }
@@ -99,6 +102,7 @@ function ChainGuard() {
 
 function Shell() {
   const { address, unlocked, unlock, task, error, setError, config } = useMist();
+  const { status } = useAccount();
   return (
     <>
       <header className="topbar">
@@ -128,10 +132,13 @@ function Shell() {
           </div>
         )}
 
-        {!address ? (
+        {!address && status === 'reconnecting' ? (
+          <Gate title="Reconnecting your wallet" body="Checking the wallet you used last time." />
+        ) : !address ? (
           <Gate
             title="Connect a wallet"
             body={`Connect on ${config.chainName} (chain ${config.chainId}). Your wallet pays into the treasury. It never touches an agent.`}
+            action={<ConnectButtons />}
           />
         ) : !unlocked ? (
           <Gate
