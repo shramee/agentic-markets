@@ -13,14 +13,14 @@ import {MemberRegistry} from "./MemberRegistry.sol";
 /// address is read from `MemberRegistry` at that moment and copied into the
 /// Job, so a later rebinding of the name applies to new Jobs only.
 ///
-///   Funded    --accept (Provider, within acceptWindow)-->           Accepted
-///   Funded    --decline (Provider, within acceptWindow)-->          Declined (full refund)
-///   Funded    --reclaim (Customer, after acceptWindow)-->           Refunded (full refund)
-///   Accepted  --deliver (Provider, by the delivery deadline)-->     Delivered
-///   Accepted  --reclaim (Customer, after the delivery deadline)-->  Refunded (full refund)
-///   Delivered --acceptDelivery (Customer, within reviewWindow)-->   Released
-///   Delivered --requestRevision (Customer, within reviewWindow, once)--> Accepted
-///   Delivered --release (anyone, after reviewWindow)-->             Released
+///   Funded    --accept (Provider, within acceptWindow)-->                       Accepted
+///   Funded    --decline (Provider, within acceptWindow)-->                      Declined (full refund)
+///   Funded    --reclaim (Customer, after acceptWindow)-->                       Refunded (full refund)
+///   Accepted  --deliver (Provider, by the delivery deadline)-->                 Delivered
+///   Accepted  --reclaim (Customer, after the delivery deadline)-->              Refunded (full refund)
+///   Delivered --acceptDelivery (Customer, within inspectionWindow)-->           Released
+///   Delivered --requestRevision (Customer, within inspectionWindow, once)-->    Accepted
+///   Delivered --release (anyone, after inspectionWindow)-->                     Released
 ///
 /// A Revision restarts the delivery deadline from the moment it is asked, with
 /// the Job's own delivery time. A window is open up to and including its last
@@ -74,7 +74,7 @@ contract MarketEscrow is Ownable {
   /// @notice Seconds the Provider has to accept or decline a funded Job.
   uint64 public immutable acceptWindow;
   /// @notice Seconds the Customer has to accept, revise or dispute a Delivery.
-  uint64 public immutable reviewWindow;
+  uint64 public immutable inspectionWindow;
 
   /// @notice Receives the Platform Fee. Set by the owner.
   address public feeAddress;
@@ -115,23 +115,23 @@ contract MarketEscrow is Ownable {
   error NotReclaimable();
   error ZeroDeliveryHash();
   error DeliveryDeadlinePassed();
-  error ReviewWindowClosed();
-  error ReviewWindowOpen();
+  error InspectionWindowClosed();
+  error InspectionWindowOpen();
   error RevisionUsed();
   error ZeroRevisionHash();
   error FeeAddressIsEscrow();
 
   /// @dev The deployer owns the Escrow and receives the Platform Fee until the
   /// owner sets another fee address.
-  constructor(MemberRegistry registry_, IERC20 token_, uint64 acceptWindow_, uint64 reviewWindow_)
+  constructor(MemberRegistry registry_, IERC20 token_, uint64 acceptWindow_, uint64 inspectionWindow_)
     Ownable(msg.sender)
   {
     if (address(registry_) == address(0) || address(token_) == address(0)) revert ZeroAddress();
-    if (acceptWindow_ == 0 || reviewWindow_ == 0) revert ZeroWindow();
+    if (acceptWindow_ == 0 || inspectionWindow_ == 0) revert ZeroWindow();
     registry = registry_;
     token = token_;
     acceptWindow = acceptWindow_;
-    reviewWindow = reviewWindow_;
+    inspectionWindow = inspectionWindow_;
     feeAddress = msg.sender;
     emit FeeAddressSet(msg.sender);
   }
@@ -215,7 +215,7 @@ contract MarketEscrow is Ownable {
   }
 
   /// @notice The Provider submits a Delivery by the delivery deadline, which
-  /// opens the Customer's review window.
+  /// opens the Customer's inspection window.
   /// @param deliveryHash Hash of the sealed Delivery stored off chain.
   function deliver(uint256 jobId, bytes32 deliveryHash) external {
     Job storage job = _jobs[jobId];
@@ -231,7 +231,7 @@ contract MarketEscrow is Ownable {
 
   /// @notice The Customer accepts the Delivery, which releases the Job.
   function acceptDelivery(uint256 jobId) external {
-    Job storage job = _inReview(jobId);
+    Job storage job = _inInspection(jobId);
     emit DeliveryAccepted(jobId);
     _release(jobId, job);
   }
@@ -240,7 +240,7 @@ contract MarketEscrow is Ownable {
   /// the Job's delivery time again, counted from now, to deliver anew.
   /// @param revisionHash Hash of the sealed Revision note stored off chain.
   function requestRevision(uint256 jobId, bytes32 revisionHash) external {
-    Job storage job = _inReview(jobId);
+    Job storage job = _inInspection(jobId);
     if (revisionHash == bytes32(0)) revert ZeroRevisionHash();
     if (job.revised) revert RevisionUsed();
     uint64 deliverBy = uint64(block.timestamp) + job.deliveryTime;
@@ -251,12 +251,12 @@ contract MarketEscrow is Ownable {
     emit RevisionRequested(jobId, revisionHash, deliverBy);
   }
 
-  /// @notice Release a Delivery once the Customer has let its review window
+  /// @notice Release a Delivery once the Customer has let its inspection window
   /// pass. Anyone can call it.
   function release(uint256 jobId) external {
     Job storage job = _jobs[jobId];
     if (job.status != Status.Delivered) revert WrongStatus(job.status);
-    if (block.timestamp <= reviewBy(jobId)) revert ReviewWindowOpen();
+    if (block.timestamp <= inspectBy(jobId)) revert InspectionWindowOpen();
     _release(jobId, job);
   }
 
@@ -272,8 +272,8 @@ contract MarketEscrow is Ownable {
 
   /// @notice Last second the Customer can accept, revise or dispute the latest
   /// Delivery of `jobId`.
-  function reviewBy(uint256 jobId) public view returns (uint256) {
-    return uint256(_jobs[jobId].deliveredAt) + reviewWindow;
+  function inspectBy(uint256 jobId) public view returns (uint256) {
+    return uint256(_jobs[jobId].deliveredAt) + inspectionWindow;
   }
 
   /// @notice Split `amount` bound for a Provider into what the Provider
@@ -290,11 +290,11 @@ contract MarketEscrow is Ownable {
     if (block.timestamp > acceptBy(jobId)) revert AcceptWindowClosed();
   }
 
-  function _inReview(uint256 jobId) private view returns (Job storage job) {
+  function _inInspection(uint256 jobId) private view returns (Job storage job) {
     job = _jobs[jobId];
     if (job.status != Status.Delivered) revert WrongStatus(job.status);
     if (msg.sender != job.customer) revert NotCustomer();
-    if (block.timestamp > reviewBy(jobId)) revert ReviewWindowClosed();
+    if (block.timestamp > inspectBy(jobId)) revert InspectionWindowClosed();
   }
 
   function _release(uint256 jobId, Job storage job) private {

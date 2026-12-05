@@ -28,7 +28,7 @@ contract MarketEscrowTest is Test {
   event FeeAddressSet(address indexed feeAddress);
 
   uint64 constant ACCEPT_WINDOW = 24 hours;
-  uint64 constant REVIEW_WINDOW = 72 hours;
+  uint64 constant INSPECTION_WINDOW = 72 hours;
   uint64 constant DELIVERY_TIME = 3 days;
   uint256 constant PRICE = 40e6;
   bytes32 constant BRIEF = keccak256("sealed brief");
@@ -56,7 +56,7 @@ contract MarketEscrowTest is Test {
     registry.bind(providerName, provider);
 
     usdc = new TestUSDC();
-    escrow = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, REVIEW_WINDOW);
+    escrow = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW);
     escrow.setFeeAddress(platform);
 
     usdc.faucet(customer, 1_000e6);
@@ -98,7 +98,7 @@ contract MarketEscrowTest is Test {
     assertEq(address(escrow.registry()), address(registry));
     assertEq(address(escrow.token()), address(usdc));
     assertEq(escrow.acceptWindow(), ACCEPT_WINDOW);
-    assertEq(escrow.reviewWindow(), REVIEW_WINDOW);
+    assertEq(escrow.inspectionWindow(), INSPECTION_WINDOW);
     assertEq(escrow.owner(), address(this));
     assertEq(escrow.feeAddress(), platform);
     assertEq(escrow.FEE_BPS(), 2_500);
@@ -110,29 +110,29 @@ contract MarketEscrowTest is Test {
     vm.expectEmit(true, false, false, false);
     emit FeeAddressSet(deployer);
     vm.prank(deployer);
-    MarketEscrow fresh = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, REVIEW_WINDOW);
+    MarketEscrow fresh = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW);
     assertEq(fresh.owner(), deployer);
     assertEq(fresh.feeAddress(), deployer);
   }
 
-  function test_constructorRevertsOnZeroReviewWindow() public {
+  function test_constructorRevertsOnZeroInspectionWindow() public {
     vm.expectRevert(MarketEscrow.ZeroWindow.selector);
     new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, 0);
   }
 
   function test_constructorRevertsOnZeroRegistry() public {
     vm.expectRevert(MarketEscrow.ZeroAddress.selector);
-    new MarketEscrow(MemberRegistry(address(0)), IERC20(address(usdc)), ACCEPT_WINDOW, REVIEW_WINDOW);
+    new MarketEscrow(MemberRegistry(address(0)), IERC20(address(usdc)), ACCEPT_WINDOW, INSPECTION_WINDOW);
   }
 
   function test_constructorRevertsOnZeroToken() public {
     vm.expectRevert(MarketEscrow.ZeroAddress.selector);
-    new MarketEscrow(registry, IERC20(address(0)), ACCEPT_WINDOW, REVIEW_WINDOW);
+    new MarketEscrow(registry, IERC20(address(0)), ACCEPT_WINDOW, INSPECTION_WINDOW);
   }
 
   function test_constructorRevertsOnZeroAcceptWindow() public {
     vm.expectRevert(MarketEscrow.ZeroWindow.selector);
-    new MarketEscrow(registry, IERC20(address(usdc)), 0, REVIEW_WINDOW);
+    new MarketEscrow(registry, IERC20(address(usdc)), 0, INSPECTION_WINDOW);
   }
 
   // ----------------------------------------------------------------------- fund
@@ -582,7 +582,7 @@ contract MarketEscrowTest is Test {
     deliveryTime = uint64(bound(deliveryTime, 1, 365 days));
     price = uint128(bound(price, 1, 500e6));
 
-    MarketEscrow custom = new MarketEscrow(registry, IERC20(address(usdc)), window, REVIEW_WINDOW);
+    MarketEscrow custom = new MarketEscrow(registry, IERC20(address(usdc)), window, INSPECTION_WINDOW);
     vm.startPrank(customer);
     usdc.approve(address(custom), type(uint256).max);
     uint256 silent = custom.fund(providerName, price, deliveryTime, BRIEF);
@@ -673,7 +673,7 @@ contract MarketEscrowTest is Test {
 
   // -------------------------------------------------------------------- deliver
 
-  function test_deliverRecordsDeliveryAndOpensReview() public {
+  function test_deliverRecordsDeliveryAndOpensInspection() public {
     uint256 jobId = _fundAndAccept();
     skip(1 days);
 
@@ -688,7 +688,7 @@ contract MarketEscrowTest is Test {
     assertEq(job.deliveredAt, block.timestamp);
     assertFalse(job.revised);
     assertEq(job.revisionHash, bytes32(0));
-    assertEq(escrow.reviewBy(jobId), block.timestamp + REVIEW_WINDOW);
+    assertEq(escrow.inspectBy(jobId), block.timestamp + INSPECTION_WINDOW);
     assertEq(usdc.balanceOf(address(escrow)), PRICE);
     assertEq(usdc.balanceOf(provider), 0);
   }
@@ -794,19 +794,19 @@ contract MarketEscrowTest is Test {
     assertEq(usdc.balanceOf(customer), customerBefore);
   }
 
-  function test_acceptDeliveryAtReviewWindowEdge() public {
+  function test_acceptDeliveryAtInspectionWindowEdge() public {
     uint256 jobId = _fundAcceptAndDeliver();
-    vm.warp(escrow.reviewBy(jobId));
+    vm.warp(escrow.inspectBy(jobId));
     vm.prank(customer);
     escrow.acceptDelivery(jobId);
     assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Released));
   }
 
-  function test_acceptDeliveryRevertsOneSecondPastReviewWindow() public {
+  function test_acceptDeliveryRevertsOneSecondPastInspectionWindow() public {
     uint256 jobId = _fundAcceptAndDeliver();
-    vm.warp(escrow.reviewBy(jobId) + 1);
+    vm.warp(escrow.inspectBy(jobId) + 1);
     vm.prank(customer);
-    vm.expectRevert(MarketEscrow.ReviewWindowClosed.selector);
+    vm.expectRevert(MarketEscrow.InspectionWindowClosed.selector);
     escrow.acceptDelivery(jobId);
   }
 
@@ -873,26 +873,26 @@ contract MarketEscrowTest is Test {
     vm.warp(firstDeadline);
     vm.prank(provider);
     escrow.deliver(jobId, DELIVERY);
-    vm.warp(escrow.reviewBy(jobId));
+    vm.warp(escrow.inspectBy(jobId));
     vm.prank(customer);
     escrow.requestRevision(jobId, NOTE);
 
-    assertEq(escrow.getJob(jobId).deliverBy, uint256(firstDeadline) + REVIEW_WINDOW + DELIVERY_TIME);
+    assertEq(escrow.getJob(jobId).deliverBy, uint256(firstDeadline) + INSPECTION_WINDOW + DELIVERY_TIME);
   }
 
-  function test_requestRevisionAtReviewWindowEdge() public {
+  function test_requestRevisionAtInspectionWindowEdge() public {
     uint256 jobId = _fundAcceptAndDeliver();
-    vm.warp(escrow.reviewBy(jobId));
+    vm.warp(escrow.inspectBy(jobId));
     vm.prank(customer);
     escrow.requestRevision(jobId, NOTE);
     assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Accepted));
   }
 
-  function test_requestRevisionRevertsOneSecondPastReviewWindow() public {
+  function test_requestRevisionRevertsOneSecondPastInspectionWindow() public {
     uint256 jobId = _fundAcceptAndDeliver();
-    vm.warp(escrow.reviewBy(jobId) + 1);
+    vm.warp(escrow.inspectBy(jobId) + 1);
     vm.prank(customer);
-    vm.expectRevert(MarketEscrow.ReviewWindowClosed.selector);
+    vm.expectRevert(MarketEscrow.InspectionWindowClosed.selector);
     escrow.requestRevision(jobId, NOTE);
   }
 
@@ -972,7 +972,7 @@ contract MarketEscrowTest is Test {
     assertEq(uint8(job.status), uint8(MarketEscrow.Status.Delivered));
     assertEq(job.deliveryHash, REDELIVERY);
     assertEq(job.deliveredAt, block.timestamp);
-    assertEq(escrow.reviewBy(jobId), block.timestamp + REVIEW_WINDOW);
+    assertEq(escrow.inspectBy(jobId), block.timestamp + INSPECTION_WINDOW);
   }
 
   function test_deliverRevertsOneSecondPastRevisedDeadline() public {
@@ -1007,17 +1007,17 @@ contract MarketEscrowTest is Test {
     assertEq(usdc.balanceOf(address(escrow)), 0);
   }
 
-  function test_secondDeliveryOpensItsOwnReviewWindow() public {
+  function test_secondDeliveryOpensItsOwnInspectionWindow() public {
     uint256 jobId = _revised();
     skip(1 days);
     vm.prank(provider);
     escrow.deliver(jobId, REDELIVERY);
-    uint256 secondReviewBy = escrow.reviewBy(jobId);
-    assertEq(secondReviewBy, block.timestamp + REVIEW_WINDOW);
+    uint256 secondInspectBy = escrow.inspectBy(jobId);
+    assertEq(secondInspectBy, block.timestamp + INSPECTION_WINDOW);
 
-    vm.warp(secondReviewBy);
+    vm.warp(secondInspectBy);
     vm.prank(stranger);
-    vm.expectRevert(MarketEscrow.ReviewWindowOpen.selector);
+    vm.expectRevert(MarketEscrow.InspectionWindowOpen.selector);
     escrow.release(jobId);
     vm.prank(customer);
     escrow.acceptDelivery(jobId);
@@ -1029,9 +1029,9 @@ contract MarketEscrowTest is Test {
     uint256 jobId = _revised();
     vm.prank(provider);
     escrow.deliver(jobId, REDELIVERY);
-    vm.warp(escrow.reviewBy(jobId) + 1);
+    vm.warp(escrow.inspectBy(jobId) + 1);
     vm.prank(customer);
-    vm.expectRevert(MarketEscrow.ReviewWindowClosed.selector);
+    vm.expectRevert(MarketEscrow.InspectionWindowClosed.selector);
     escrow.acceptDelivery(jobId);
     vm.prank(provider);
     escrow.release(jobId);
@@ -1042,10 +1042,10 @@ contract MarketEscrowTest is Test {
 
   function test_releaseOfFirstDeliveryRevertsAfterRevision() public {
     uint256 jobId = _fundAcceptAndDeliver();
-    uint256 firstReviewBy = escrow.reviewBy(jobId);
+    uint256 firstInspectBy = escrow.inspectBy(jobId);
     vm.prank(customer);
     escrow.requestRevision(jobId, NOTE);
-    vm.warp(firstReviewBy + 1);
+    vm.warp(firstInspectBy + 1);
     vm.prank(provider);
     vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Accepted));
     escrow.release(jobId);
@@ -1053,17 +1053,17 @@ contract MarketEscrowTest is Test {
 
   // -------------------------------------------------------- release on silence
 
-  function test_releaseRevertsAtReviewWindowEdge() public {
+  function test_releaseRevertsAtInspectionWindowEdge() public {
     uint256 jobId = _fundAcceptAndDeliver();
-    vm.warp(escrow.reviewBy(jobId));
+    vm.warp(escrow.inspectBy(jobId));
     vm.prank(provider);
-    vm.expectRevert(MarketEscrow.ReviewWindowOpen.selector);
+    vm.expectRevert(MarketEscrow.InspectionWindowOpen.selector);
     escrow.release(jobId);
   }
 
-  function test_releaseOneSecondPastReviewWindowPaysWithFee() public {
+  function test_releaseOneSecondPastInspectionWindowPaysWithFee() public {
     uint256 jobId = _fundAcceptAndDeliver();
-    vm.warp(escrow.reviewBy(jobId) + 1);
+    vm.warp(escrow.inspectBy(jobId) + 1);
 
     vm.recordLogs();
     vm.prank(stranger);
@@ -1095,7 +1095,7 @@ contract MarketEscrowTest is Test {
     address[4] memory callers = [customer, provider, platform, stranger];
     for (uint256 i; i < callers.length; i++) {
       uint256 jobId = _fundAcceptAndDeliver();
-      vm.warp(escrow.reviewBy(jobId) + 1);
+      vm.warp(escrow.inspectBy(jobId) + 1);
       vm.prank(callers[i]);
       escrow.release(jobId);
       assertEq(uint8(_status(jobId)), uint8(MarketEscrow.Status.Released));
@@ -1133,7 +1133,7 @@ contract MarketEscrowTest is Test {
     uint256 accepted = _fundAcceptAndDeliver();
     vm.prank(customer);
     escrow.acceptDelivery(accepted);
-    vm.warp(escrow.reviewBy(silent) + 1);
+    vm.warp(escrow.inspectBy(silent) + 1);
     escrow.release(silent);
 
     vm.expectRevert(abi.encodeWithSelector(MarketEscrow.WrongStatus.selector, MarketEscrow.Status.Released));
@@ -1201,7 +1201,7 @@ contract MarketEscrowTest is Test {
     escrow.accept(jobId);
     escrow.deliver(jobId, DELIVERY);
     vm.stopPrank();
-    vm.warp(escrow.reviewBy(jobId) + 1);
+    vm.warp(escrow.inspectBy(jobId) + 1);
     escrow.release(jobId);
     assertEq(usdc.balanceOf(provider), 6);
     assertEq(usdc.balanceOf(platform), 1);
@@ -1226,25 +1226,25 @@ contract MarketEscrowTest is Test {
 
   function test_releasingOneJobLeavesOthersHeld() public {
     uint256 held = _fundAndAccept();
-    uint256 inReview = _fundAcceptAndDeliver();
+    uint256 inInspection = _fundAcceptAndDeliver();
     uint256 done = _fundAcceptAndDeliver();
     vm.prank(customer);
     escrow.acceptDelivery(done);
     assertEq(usdc.balanceOf(address(escrow)), 2 * PRICE);
     assertEq(uint8(_status(held)), uint8(MarketEscrow.Status.Accepted));
-    assertEq(uint8(_status(inReview)), uint8(MarketEscrow.Status.Delivered));
+    assertEq(uint8(_status(inInspection)), uint8(MarketEscrow.Status.Delivered));
   }
 
   // ------------------------------------------------------- lifecycle (fuzzed)
 
-  function testFuzz_deliveryAndReviewWindowEdges(uint64 reviewWindow, uint64 deliveryTime, uint128 price)
+  function testFuzz_deliveryAndInspectionWindowEdges(uint64 inspectionWindow, uint64 deliveryTime, uint128 price)
     public
   {
-    reviewWindow = uint64(bound(reviewWindow, 1, 365 days));
+    inspectionWindow = uint64(bound(inspectionWindow, 1, 365 days));
     deliveryTime = uint64(bound(deliveryTime, 1, 365 days));
     price = uint128(bound(price, 1, 500e6));
 
-    MarketEscrow custom = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, reviewWindow);
+    MarketEscrow custom = new MarketEscrow(registry, IERC20(address(usdc)), ACCEPT_WINDOW, inspectionWindow);
     custom.setFeeAddress(platform);
     vm.startPrank(customer);
     usdc.approve(address(custom), type(uint256).max);
@@ -1257,10 +1257,10 @@ contract MarketEscrowTest is Test {
     vm.warp(custom.getJob(jobId).deliverBy);
     vm.prank(provider);
     custom.deliver(jobId, DELIVERY);
-    assertEq(custom.reviewBy(jobId), block.timestamp + reviewWindow);
+    assertEq(custom.inspectBy(jobId), block.timestamp + inspectionWindow);
 
-    // Revision on the last second of review.
-    vm.warp(custom.reviewBy(jobId));
+    // Revision on the last second of inspection.
+    vm.warp(custom.inspectBy(jobId));
     vm.prank(customer);
     custom.requestRevision(jobId, NOTE);
     uint256 revisedBy = custom.getJob(jobId).deliverBy;
@@ -1270,9 +1270,9 @@ contract MarketEscrowTest is Test {
     vm.prank(provider);
     custom.deliver(jobId, REDELIVERY);
 
-    uint256 edge = custom.reviewBy(jobId);
+    uint256 edge = custom.inspectBy(jobId);
     vm.warp(edge);
-    vm.expectRevert(MarketEscrow.ReviewWindowOpen.selector);
+    vm.expectRevert(MarketEscrow.InspectionWindowOpen.selector);
     custom.release(jobId);
     vm.warp(edge + 1);
     custom.release(jobId);
