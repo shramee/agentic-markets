@@ -31,7 +31,7 @@ The author gave Claude the plan in the next section and this instruction:
 
 - `web/scripts/e2e.ts`: join, deposit, relayed withdraw (the relayer is the sender), private pay to another MIST owner, and the recipient's withdrawal, all on anvil.
 - API smoke test with curl: agent creation and ENS records, per-tx and daily caps, transfers, the x402 challenge, pay-ens into a second agent's shielded inbox, and a server-side sweep proof.
-- MCP over stdio with an MCP client: all five tools listed, wallet read, a paid x402 fetch, and a cap refusal.
+- MCP over stdio with an MCP client: all four tools listed, wallet read, a paid x402 fetch, and a cap refusal.
 - Browser (Playwright, headless Chrome): dev wallet, unlock, faucet, shield, spawn with an in-browser WebGPU proof, receive-name claim, private pay and inbox check, pay an agent, and the agent card's shielded inbox. No console errors.
 - Unit tests: `PolicyService` (web) and the x402 handler (mcp).
 
