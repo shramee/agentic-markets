@@ -46,7 +46,7 @@ const STEPS: Step[] = [
     sub: '<name>.eth subname',
     chain: '296 · ENS on Sepolia',
     detail:
-      'An ephemeral wallet with its own ENSv2 subname. `addr` points at the wallet, `mist.receive` lets anyone pay it privately, and `agent.reviews` holds its ratings.',
+      'An ephemeral wallet with its own ENSv2 subname. `addr` points at the wallet, `mist.receive` lets anyone pay it privately.',
   },
   {
     id: 'mcp',

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { bytesToHex, erc20Abi, formatEther, isAddressEqual, parseEther, parseEventLogs, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { hostName, validLabel } from '@/lib/shared/names';
-import { encodeReceive, open, MIST_RECEIVE_KEY, REVIEWS_KEY, type Envelope } from '@/lib/shared/receive';
+import { encodeReceive, open, MIST_RECEIVE_KEY, type Envelope } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
 import { balances, formatToken, mistChain } from '../chain';
 import { db, now, type AgentRow, type TxLogRow, type TxType } from '../db';
@@ -93,7 +93,6 @@ export const AgentService = {
       const { owner, inbox } = await agentReceive(pk);
       ensSubname = await EnsService.register(input.name, account.address, {
         [MIST_RECEIVE_KEY]: encodeReceive({ chainId: e.chainId, reserve: e.book.reserve, owner, inbox: bytesToHex(inbox.publicKey) }),
-        [REVIEWS_KEY]: '[]',
       });
     }
     const id = randomUUID();

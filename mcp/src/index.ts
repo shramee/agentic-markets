@@ -107,20 +107,6 @@ if (info?.ens !== false) {
     },
     ({ ensName, amountUsdc }) => run(() => call('POST', '/api/mcp/pay-ens', { ensName, amountUsdc })),
   );
-
-  server.registerTool(
-    'leave_agent_review',
-    {
-      title: 'Review another agent',
-      description: "Append a 1–5 review to another agent's agent.reviews ENS record.",
-      inputSchema: {
-        ensName: z.string().describe('The reviewed agent, e.g. bob.agent.mistcash.eth'),
-        score: z.number().int().min(1).max(5),
-        note: z.string().max(280).default(''),
-      },
-    },
-    ({ ensName, score, note }) => run(() => call('POST', `/api/agents/${encodeURIComponent(ensName)}/review`, { score, note })),
-  );
 }
 
 await server.connect(new StdioServerTransport());

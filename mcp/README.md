@@ -8,7 +8,6 @@ Gives agents wallets funded from a MIST treasury, with spend caps set in the con
 | `pay_x402(url, method?, body?)` | Fetches a URL. On HTTP 402 it pays the x402 price and retries |
 | `send_usdc(toAddress, amountUsdc)` | Transfers the token within the caps |
 | `pay_ens_privately(ensName, amountUsdc)` | Pays a `.eth` name's `mist.receive` through MIST (when the server has ENS) |
-| `leave_agent_review(ensName, score, note)` | Appends a review to another agent's `agent.reviews` (when the server has ENS) |
 
 The server holds no keys. Each call goes to the funded-agents API, which checks the agent's caps and then signs.
 

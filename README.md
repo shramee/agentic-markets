@@ -9,7 +9,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | Path | What it is |
 | --- | --- |
 | `web/` | Next.js app: landing page, `/app` console, API routes and services |
-| `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc`, `leave_agent_review` |
+| `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc` |
 | `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet) and `AgentResolver` (operator-gated ENS resolver); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer |
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
@@ -86,8 +86,7 @@ cd mcp && npm run typecheck && npm test
 | `PATCH /api/agents/:id/binding` | console | Bind to `{ device, path }`, or unbind with both empty |
 | `GET`, `POST /api/keys`; `DELETE /api/keys/:id` | console | List, create (returned once) and revoke MCP API keys |
 | `GET /api/mcp/info` | API key | Chain, token and whether ENS tools apply |
-| `POST /api/agents/:id/review` | agent or console | Append to `text("agent.reviews")`; `:id` may be the ENS name |
-| `GET /api/ens/resolve/:name` | — | `{ address, mistReceive, reviews }` |
+| `GET /api/ens/resolve/:name` | — | `{ address, mistReceive }` |
 | `POST /api/ens/claim` | — | Private receive name for a treasury |
 | `POST /api/ens/inbox`, `GET /api/ens/inbox/:name` | — | Deliver and fetch sealed note openings |
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |

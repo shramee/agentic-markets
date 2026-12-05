@@ -11,11 +11,11 @@ The author gave Claude the plan in the next section and this instruction:
 
 ## Plan
 
-1. **On-chain and SDK.** MIST core (`chamber`, `registrar`, `reserve`, test USDC) on Hedera testnet (296). `@mistcash/sdk` with a viem `ChainAdapter`, proving in a WebGPU Web Worker, a MIST secret from a wallet signature, a `localStorage` `StorageAdapter`, and `restoreKeyIndices()` on startup. One `.eth` parent on Sepolia with an operator-written resolver. Each agent gets `addr`, `text("mist.receive")` and `text("agent.reviews")`.
+1. **On-chain and SDK.** MIST core (`chamber`, `registrar`, `reserve`, test USDC) on Hedera testnet (296). `@mistcash/sdk` with a viem `ChainAdapter`, proving in a WebGPU Web Worker, a MIST secret from a wallet signature, a `localStorage` `StorageAdapter`, and `restoreKeyIndices()` on startup. One `.eth` parent on Sepolia with an operator-written resolver. Each agent gets `addr` and `text("mist.receive")`.
 2. **Services.** `MistTreasuryService` (browser): `addToTreasury`, `getShieldedBalance`, `fundAgentWallet`. `EnsService`, `AgentService` and `PolicyService` (server).
-3. **Backend.** `agents` and `tx_logs` tables. Routes for agents, policy, reviews and ENS resolution, plus MCP routes (`wallet`, `sign-and-send`, `pay-ens`) behind `Bearer <apiKey>`.
+3. **Backend.** `agents` and `tx_logs` tables. Routes for agents, policy and ENS resolution, plus MCP routes (`wallet`, `sign-and-send`, `pay-ens`) behind `Bearer <apiKey>`.
 4. **Frontend.** Landing page (hero, three feature cards, an interactive architecture diagram, a quick-start snippet). The `/app` console has Treasury, Agent Fleet and Pay `.eth` panels. Midnight `#010511`, Azure `#0046DE`, Coral `#FE8192`. Josefin Sans and Sen. Sharp 1px gridlines.
-5. **MCP server.** `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc` and `leave_agent_review`, configured by `MIST_AGENT_API_URL` and `MIST_AGENT_API_KEY`.
+5. **MCP server.** `get_agent_wallet`, `pay_x402`, `pay_ens_privately` and `send_usdc`, configured by `MIST_AGENT_API_URL` and `MIST_AGENT_API_KEY`.
 
 ## Decisions
 
@@ -30,9 +30,9 @@ The author gave Claude the plan in the next section and this instruction:
 ## Verification
 
 - `web/scripts/e2e.ts`: join, deposit, relayed withdraw (the relayer is the sender), private pay to another MIST owner, and the recipient's withdrawal, all on anvil.
-- API smoke test with curl: agent creation and ENS records, per-tx and daily caps, transfers, the x402 challenge, pay-ens into a second agent's shielded inbox, a server-side sweep proof, and reviews.
+- API smoke test with curl: agent creation and ENS records, per-tx and daily caps, transfers, the x402 challenge, pay-ens into a second agent's shielded inbox, and a server-side sweep proof.
 - MCP over stdio with an MCP client: all five tools listed, wallet read, a paid x402 fetch, and a cap refusal.
-- Browser (Playwright, headless Chrome): dev wallet, unlock, faucet, shield, spawn with an in-browser WebGPU proof, receive-name claim, private pay and inbox check, pay an agent plus review, and the agent card's shielded inbox. No console errors.
+- Browser (Playwright, headless Chrome): dev wallet, unlock, faucet, shield, spawn with an in-browser WebGPU proof, receive-name claim, private pay and inbox check, pay an agent, and the agent card's shielded inbox. No console errors.
 - Unit tests: `PolicyService` (web) and the x402 handler (mcp).
 
 ## Commits
