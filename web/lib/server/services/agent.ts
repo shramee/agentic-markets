@@ -77,34 +77,46 @@ export const AgentService = {
     return db().prepare('SELECT * FROM agents WHERE owner_hash = ? ORDER BY created_at DESC').all(ownerHash) as unknown as AgentRow[];
   },
 
-  /** Fresh EOA + policy, and `<name>.<parent>` when ENS is on. Funding brings its gas. */
+  /**
+   * Fresh EOA + policy, and `<name>.<parent>` when ENS is on. Funding brings its
+   * gas. The agent and its key are saved before its name is registered, so a
+   * name that fails to finish is finished by creating the agent again.
+   */
   async create(input: CreateAgentInput) {
     const limitsError = validLimits(input.maxPerTx, input.dailyLimit);
     if (limitsError) throw new Error(limitsError);
     if (!validLabel(input.name)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
-    if (db().prepare('SELECT 1 FROM agents WHERE owner_hash = ? AND name = ?').get(input.ownerHash, input.name)) {
-      throw new Error(`You already have an agent named ${input.name}.`);
-    }
-    const pk = generatePrivateKey();
-    const account = privateKeyToAccount(pk);
     const e = env();
-    let ensSubname: string | null = null;
-    if (e.ens) {
-      const { owner, inbox } = await agentReceive(pk);
-      ensSubname = await EnsService.register(input.name, account.address, {
+    const existing = db().prepare('SELECT * FROM agents WHERE owner_hash = ? AND name = ?').get(input.ownerHash, input.name) as
+      | AgentRow
+      | undefined;
+    if (existing && (existing.ens_subname || !e.ens)) throw new Error(`You already have an agent named ${input.name}.`);
+    let agent = existing;
+    if (!agent) {
+      if (e.ens && (await EnsService.isTaken(input.name))) throw new Error(`${input.name}.${EnsService.parent()} is taken.`);
+      const pk = generatePrivateKey();
+      const id = randomUUID();
+      const at = now();
+      db()
+        .prepare(
+          `INSERT INTO agents (id, owner_hash, name, ens_subname, device, path, address, encrypted_private_key,
+            max_per_tx, daily_limit, spent_today, last_reset_at, created_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        )
+        .run(id, input.ownerHash, input.name, input.device ?? null, input.path ?? null, privateKeyToAccount(pk).address, encrypt(pk), input.maxPerTx, input.dailyLimit, at, at);
+      agent = get(id)!;
+    }
+    if (!e.ens) return agent;
+    try {
+      const { owner, inbox } = await agentReceive(agentKey(agent));
+      const name = await EnsService.register(agent.name, agent.address as Hex, {
         [MIST_RECEIVE_KEY]: encodeReceive({ chainId: e.chainId, reserve: e.book.reserve, owner, inbox: bytesToHex(inbox.publicKey) }),
       });
+      db().prepare('UPDATE agents SET ens_subname = ? WHERE id = ?').run(name, agent.id);
+    } catch (err) {
+      throw new Error(`${agent.name} is saved, but its ENS name did not finish (${(err as Error).message}). Create it again with the same name to finish it.`);
     }
-    const id = randomUUID();
-    const at = now();
-    db()
-      .prepare(
-        `INSERT INTO agents (id, owner_hash, name, ens_subname, device, path, address, encrypted_private_key,
-          max_per_tx, daily_limit, spent_today, last_reset_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-      )
-      .run(id, input.ownerHash, input.name, ensSubname, input.device ?? null, input.path ?? null, account.address, encrypt(pk), input.maxPerTx, input.dailyLimit, at, at);
-    return get(id)!;
+    return get(agent.id)!;
   },
 
   /**

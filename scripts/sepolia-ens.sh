@@ -4,7 +4,7 @@
 # <name>.agent.mistcash.eth, and one PermissionedResolver for their records,
 # all on the stock ENSv2 contracts (docs.ens.domains/learn/deployments).
 #
-#   scripts/sepolia-ens.sh up       Register and deploy what is missing, grant the operator, write env
+#   scripts/sepolia-ens.sh up       Register and deploy what is missing, grant the operator, turn ENS on in web/.env.local
 #   scripts/sepolia-ens.sh status   Check every step on chain and resolve operator.agent.mistcash.eth
 #
 # Keys: SEPOLIA_DEPLOYER_KEY (default: PRIVATE_KEY in $MIST_DIR/core-deploy/.env)
@@ -249,7 +249,9 @@ write_env() {
   set_env ENS_CHAIN_ID $CHAIN_ID
   set_env ENS_PARENT_NAME "$PARENT"
   set_env ENS_REGISTRY_ADDRESS "$(book agentRegistry)"
-  echo "== wrote ENS settings to web/.env.local (resolver: .dev/sepolia-ens.json, operator key: .dev/sepolia-ens-operator.key)"
+  set_env ENS_RESOLVER_ADDRESS "$(book resolver)"
+  set_env ENS_OPERATOR_KEY "$OPERATOR_KEY"
+  echo "== wrote ENS settings to web/.env.local (ENS on: $PARENT)"
 }
 
 # resolve <universalResolver> <name> -> the name's ETH address
