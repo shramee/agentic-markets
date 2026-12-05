@@ -5,15 +5,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { bytesToHex, encodeFunctionData, erc20Abi, parseAbi, parseUnits, type Hex, type PublicClient } from 'viem';
 import { useAccount, useBalance, useBlockNumber, useConfig, usePublicClient, useReadContract } from 'wagmi';
+import { privateKeyToAccount } from 'viem/accounts';
 import { signMessage } from 'wagmi/actions';
 import { MistClient, ownerOf, type StorageAdapter } from '@mistcash/sdk';
 import type { PublicConfig } from '@/lib/shared/config';
 import { customerKey as deriveCustomerKey } from '@/lib/shared/customer-key';
+import { consoleOwnerId, memberClaimMessage } from '@/lib/shared/member-claim';
 import { inboxKeys, open, type Envelope, type MistReceive } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
 import type { RelayQuote } from '@/lib/shared/relay';
 import { browserChain, quoteRelay, type QuoteFor, type WalletStatus } from './chain';
-import { consoleKey, memberAddress, mistSecret } from './identity';
+import { consoleKey, memberAddress, memberKey, mistSecret } from './identity';
 import { getProver } from './prover';
 import { loadWallet, localStore, saveWallet } from './storage';
 import { ME, MistTreasuryService } from './treasury';
@@ -82,7 +84,9 @@ export const SPEND = ['Proving in your browser', 'Relayer submitting'];
 /** The console owner's Member name, or null before they claim one. */
 async function fetchMemberName(consoleKey: string): Promise<string | null> {
   const res = await fetch('/api/ens/claim', { headers: { 'x-console-key': consoleKey } });
-  return res.ok ? ((await res.json()) as { name: string | null }).name : null;
+  const body = (await res.json().catch(() => ({}))) as { name?: string | null; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Could not load your Member name (${res.status}).`);
+  return body.name ?? null;
 }
 
 export function MistProvider({ config, children }: { config: PublicConfig; children: ReactNode }) {
@@ -293,12 +297,14 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
         if (!session) throw new Error('Unlock your MIST identity first.');
         const owner = await ownerOf(ME, { secret: session.secret, hash2: session.client.prover.hash2 });
         const inbox = bytesToHex(inboxKeys(session.secret).publicKey);
+        const message = memberClaimMessage({ label, chainId: config.chainId, owner, inbox: inbox as Hex, consoleOwner: consoleOwnerId(session.consoleKey) });
+        const signature = await privateKeyToAccount(memberKey(session.secret)).signMessage({ message });
         step('Writing ENS records');
-        const { name } = await api<{ name: string }>('/api/ens/claim', { method: 'POST', body: JSON.stringify({ label, member: session.member, owner, inbox }) });
+        const { name } = await api<{ name: string }>('/api/ens/claim', { method: 'POST', body: JSON.stringify({ label, member: session.member, owner, inbox, signature }) });
         setMemberName(name);
         return true;
       })) ?? false,
-    [session, runTask, api],
+    [session, runTask, api, config.chainId],
   );
 
   const checkInbox = useCallback(async () => {
