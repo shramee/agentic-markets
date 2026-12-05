@@ -930,6 +930,20 @@ contract MarketEscrowTest is Test {
     vm.stopPrank();
   }
 
+  function test_requestRevisionRevertsOnZeroHash() public {
+    uint256 jobId = _fundAcceptAndDeliver();
+    uint64 deliverBy = escrow.getJob(jobId).deliverBy;
+    vm.prank(customer);
+    vm.expectRevert(MarketEscrow.ZeroRevisionHash.selector);
+    escrow.requestRevision(jobId, bytes32(0));
+
+    MarketEscrow.Job memory job = escrow.getJob(jobId);
+    assertEq(uint8(job.status), uint8(MarketEscrow.Status.Delivered));
+    assertFalse(job.revised);
+    assertEq(job.revisionHash, bytes32(0));
+    assertEq(job.deliverBy, deliverBy);
+  }
+
   function test_requestRevisionRevertsAfterTheOneRevision() public {
     uint256 jobId = _revised();
     vm.prank(provider);

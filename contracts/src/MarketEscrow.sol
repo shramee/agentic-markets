@@ -118,6 +118,7 @@ contract MarketEscrow is Ownable {
   error ReviewWindowClosed();
   error ReviewWindowOpen();
   error RevisionUsed();
+  error ZeroRevisionHash();
 
   /// @dev The deployer owns the Escrow and receives the Platform Fee until the
   /// owner sets another fee address.
@@ -238,6 +239,7 @@ contract MarketEscrow is Ownable {
   /// @param revisionHash Hash of the sealed Revision note stored off chain.
   function requestRevision(uint256 jobId, bytes32 revisionHash) external {
     Job storage job = _inReview(jobId);
+    if (revisionHash == bytes32(0)) revert ZeroRevisionHash();
     if (job.revised) revert RevisionUsed();
     uint64 deliverBy = uint64(block.timestamp) + job.deliveryTime;
     job.status = Status.Accepted;
