@@ -87,6 +87,41 @@ export interface JobDocumentRow {
   created_at: string;
 }
 
+/** A Job rebuilt from the Escrow's events. Times are unix seconds, amounts token base units as text; null until the event that sets them. */
+export interface MarketJobRow {
+  id: number;
+  status: string;
+  /** Namehash of the Provider's Member name, lowercase hex. */
+  provider_name: string;
+  provider: string;
+  /** Lowercase, so a Customer key matches in any case. */
+  customer: string;
+  price: string;
+  delivery_time: number;
+  brief_hash: string;
+  funded_at: number;
+  deliver_by: number | null;
+  delivered_at: number | null;
+  delivery_hash: string | null;
+  revised: number;
+  revision_hash: string | null;
+  disputed_at: number | null;
+  respond_by: number | null;
+  dispute_hash: string | null;
+  response_hash: string | null;
+  customer_bps: number | null;
+  ruling_reason: string | null;
+  closed_at: number | null;
+  paid_to_provider: string | null;
+  platform_fee: string | null;
+  refunded: string | null;
+  score: number | null;
+  review_note: string | null;
+  reviewed_at: number | null;
+  review_tx: string | null;
+  fund_tx: string;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
@@ -168,6 +203,45 @@ CREATE TABLE IF NOT EXISTS job_documents (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS job_documents_job ON job_documents(job_id, created_at);
+CREATE TABLE IF NOT EXISTS market_jobs (
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL,
+  provider_name TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  customer TEXT NOT NULL,
+  price TEXT NOT NULL,
+  delivery_time INTEGER NOT NULL,
+  brief_hash TEXT NOT NULL,
+  funded_at INTEGER NOT NULL,
+  deliver_by INTEGER,
+  delivered_at INTEGER,
+  delivery_hash TEXT,
+  revised INTEGER NOT NULL DEFAULT 0,
+  revision_hash TEXT,
+  disputed_at INTEGER,
+  respond_by INTEGER,
+  dispute_hash TEXT,
+  response_hash TEXT,
+  customer_bps INTEGER,
+  ruling_reason TEXT,
+  closed_at INTEGER,
+  paid_to_provider TEXT,
+  platform_fee TEXT,
+  refunded TEXT,
+  score INTEGER,
+  review_note TEXT,
+  reviewed_at INTEGER,
+  review_tx TEXT,
+  fund_tx TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS market_jobs_provider ON market_jobs(provider_name, id);
+CREATE INDEX IF NOT EXISTS market_jobs_customer ON market_jobs(customer, id);
+CREATE INDEX IF NOT EXISTS market_jobs_status ON market_jobs(status, id);
+CREATE TABLE IF NOT EXISTS market_members (
+  namehash TEXT PRIMARY KEY,
+  account TEXT NOT NULL,
+  bound_block INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
