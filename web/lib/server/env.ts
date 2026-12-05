@@ -13,14 +13,17 @@ const opt = (name: string, fallback: string) => process.env[name] || fallback;
 
 let cached: ReturnType<typeof read> | undefined;
 
-/** ENS is on when its parent name, resolver, operator key and RPC are all set. */
+/** ENS is on when its RPC, parent name, registry, resolver and operator key are all set. */
 function readEns() {
-  const names = ['SEPOLIA_RPC_URL', 'ENS_PARENT_NAME', 'ENS_RESOLVER_ADDRESS', 'ENS_OPERATOR_KEY'];
+  const names = ['SEPOLIA_RPC_URL', 'ENS_PARENT_NAME', 'ENS_REGISTRY_ADDRESS', 'ENS_RESOLVER_ADDRESS', 'ENS_OPERATOR_KEY'];
   if (!names.every((n) => process.env[n])) return null;
   return {
     rpcUrl: need('SEPOLIA_RPC_URL'),
     chainId: Number(opt('ENS_CHAIN_ID', '11155111')),
     parent: need('ENS_PARENT_NAME'),
+    /** The parent's `UserRegistry`, which issues its subnames. */
+    registry: need('ENS_REGISTRY_ADDRESS') as Hex,
+    /** The `PermissionedResolver` holding the subnames' records. */
     resolver: need('ENS_RESOLVER_ADDRESS') as Hex,
     operatorKey: need('ENS_OPERATOR_KEY') as Hex,
   };

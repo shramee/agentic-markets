@@ -1,22 +1,69 @@
-// EnsService: subnames under ENS_PARENT_NAME live on the operator-gated
-// resolver at ENS_RESOLVER_ADDRESS, which this server writes with
-// ENS_OPERATOR_KEY. Any other .eth name resolves through the ENS chain's
-// Universal Resolver.
+// EnsService: Member names are `<label>.<parent>` on Sepolia ENSv2. The
+// parent's UserRegistry (ENS_REGISTRY_ADDRESS) issues each one as an ERC-1155
+// token owned by the Member's acting address, and the PermissionedResolver
+// (ENS_RESOLVER_ADDRESS) holds its `addr` and `mist.receive` records. The
+// operator (ENS_OPERATOR_KEY) holds the registry's registrar role and the
+// resolver's address and text setter roles. Every name resolves through
+// UniversalResolverV2.
 import 'server-only';
-import { createPublicClient, createWalletClient, defineChain, http, parseAbi, zeroAddress, zeroHash, type Hex } from 'viem';
+import {
+  createPublicClient,
+  createWalletClient,
+  defineChain,
+  encodeFunctionData,
+  http,
+  keccak256,
+  parseAbi,
+  stringToBytes,
+  zeroAddress,
+  type Hex,
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { namehash, normalizeName, subname, validLabel } from '@/lib/shared/names';
-import { MIST_RECEIVE_KEY, decodeReceive, type MistReceive } from '@/lib/shared/receive';
+import { dnsEncode, normalizeName, subname, validLabel } from '../../shared/names';
+import { MIST_RECEIVE_KEY, decodeReceive, type MistReceive } from '../../shared/receive';
 import { ensEnv } from '../env';
 
-const resolverAbi = parseAbi([
-  'function registerSubname(bytes32 parent, string label, address a, string[] keys, string[] values) returns (bytes32)',
-  'function setText(bytes32 node, string key, string value)',
-  'function setAddr(bytes32 node, address a)',
-  'function addr(bytes32 node) view returns (address)',
-  'function text(bytes32 node, string key) view returns (string)',
-  'function parentOf(bytes32 node) view returns (bytes32)',
+// ensdomains/contracts-v2@5026725: PermissionedRegistry and PermissionedResolver.
+const registryAbi = parseAbi([
+  'function register(string label, address owner, address registry, address resolver, uint256 roleBitmap, uint64 expiry) returns (uint256)',
+  'function getStatus(uint256 anyId) view returns (uint8)',
+  'function findOwner(string label) view returns (address)',
 ]);
+const resolverAbi = parseAbi([
+  'function setAddress(bytes name, uint256 coinType, bytes addressBytes)',
+  'function setText(bytes name, string key, string value)',
+  'function multicall(bytes[] calls) returns (bytes[])',
+]);
+
+/** Sepolia's UniversalResolverV2 (docs.ens.domains/learn/deployments). */
+export const UNIVERSAL_RESOLVER_V2 = '0x24e1d8e068620b647ca097f961a61055f4f42d72';
+
+// RegistryRolesLib: a role's admin sits 128 bits above it.
+const ROLE_SET_SUBREGISTRY = 1n << 20n;
+const ROLE_SET_RESOLVER = 1n << 24n;
+const ROLE_CAN_TRANSFER = 1n << 28n;
+const admin = (role: bigint) => role << 128n;
+/** The roles the ETHRegistrar grants a .eth owner: subregistry, resolver and transfer, with their admins. */
+export const OWNER_ROLES =
+  ROLE_SET_SUBREGISTRY | admin(ROLE_SET_SUBREGISTRY) | ROLE_SET_RESOLVER | admin(ROLE_SET_RESOLVER) | admin(ROLE_CAN_TRANSFER);
+const NEVER_EXPIRES = 2n ** 64n - 1n;
+const COIN_ETH = 60n;
+/** IPermissionedRegistry.Status.AVAILABLE; RESERVED and REGISTERED are taken. */
+const AVAILABLE = 0;
+
+/** A label's id in a PermissionedRegistry (LibLabel.id). */
+export const labelId = (label: string) => BigInt(keccak256(stringToBytes(label)));
+
+/** Resolver calls that write a name's records: `addr` when it has an address, then each text. */
+export function recordCalls(name: string, address: Hex | null, texts: Record<string, string>): Hex[] {
+  const dns = dnsEncode(name);
+  const calls: Hex[] = [];
+  if (address) calls.push(encodeFunctionData({ abi: resolverAbi, functionName: 'setAddress', args: [dns, COIN_ETH, address] }));
+  for (const [key, value] of Object.entries(texts)) {
+    calls.push(encodeFunctionData({ abi: resolverAbi, functionName: 'setText', args: [dns, key, value] }));
+  }
+  return calls;
+}
 
 export interface Resolved {
   name: string;
@@ -24,6 +71,8 @@ export interface Resolved {
   mistReceive: MistReceive | null;
   /** True for subnames this app's operator manages. */
   managed: boolean;
+  /** The ERC-1155 holder of a managed subname; null when it is reserved or not managed here. */
+  owner: Hex | null;
 }
 
 let clients: ReturnType<typeof make> | undefined;
@@ -34,25 +83,32 @@ function make() {
     name: e.chainId === 11155111 ? 'Sepolia' : `ENS chain ${e.chainId}`,
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: { default: { http: [e.rpcUrl] } },
-    contracts:
-      e.chainId === 11155111
-        ? { ensUniversalResolver: { address: '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe' } }
-        : undefined,
+    contracts: e.chainId === 11155111 ? { ensUniversalResolver: { address: UNIVERSAL_RESOLVER_V2 } } : undefined,
   });
   const account = privateKeyToAccount(e.operatorKey);
   return {
-    chain,
     pub: createPublicClient({ chain, transport: http(e.rpcUrl) }),
     wallet: createWalletClient({ chain, transport: http(e.rpcUrl), account }),
   };
 }
 const ens = () => (clients ??= make());
 
+const NONCE_RACE = /nonce too low|replacement transaction underpriced|already known/i;
+
 let writes: Promise<unknown> = Promise.resolve();
-/** One operator write at a time, so nonces never race. */
+/** One operator write at a time, retrying nonce races with other users of the key. */
 function write(fn: () => Promise<Hex>): Promise<Hex> {
   const next = writes.catch(() => {}).then(async () => {
-    const hash = await fn();
+    let hash: Hex;
+    for (let i = 0; ; i++) {
+      try {
+        hash = await fn();
+        break;
+      } catch (err) {
+        if (i >= 4 || !NONCE_RACE.test((err as Error).message)) throw err;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
     const r = await ens().pub.waitForTransactionReceipt({ hash });
     if (r.status === 'reverted') throw new Error(`ENS write reverted: ${hash}`);
     return hash;
@@ -61,67 +117,66 @@ function write(fn: () => Promise<Hex>): Promise<Hex> {
   return next;
 }
 
-const parentNode = () => namehash(ensEnv().parent);
-const isManaged = (name: string) => name.endsWith(`.${ensEnv().parent}`) && validLabel(name.slice(0, -ensEnv().parent.length - 1));
+/** The label of a name directly under the parent, or null. */
+function managedLabel(name: string): string | null {
+  const parent = ensEnv().parent;
+  if (!name.endsWith(`.${parent}`)) return null;
+  const label = name.slice(0, -parent.length - 1);
+  return validLabel(label) ? label : null;
+}
 
 export const EnsService = {
   parent: () => ensEnv().parent,
 
+  /** Registered or reserved in the registry. A free name still resolves through the parent's resolver, so this reads the registry. */
   async isTaken(label: string): Promise<boolean> {
-    const node = namehash(subname(label, ensEnv().parent));
-    const parent = await ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName: 'parentOf', args: [node] });
-    return parent !== zeroHash;
+    const status = await ens().pub.readContract({ address: ensEnv().registry, abi: registryAbi, functionName: 'getStatus', args: [labelId(label)] });
+    return status !== AVAILABLE;
   },
 
-  /** Register `<label>.<parent>` with its address and text records. */
-  async register(label: string, address: Hex, texts: Record<string, string>): Promise<string> {
+  /** The subname's ERC-1155 holder, or null when it has none. */
+  async owner(label: string): Promise<Hex | null> {
+    const owner = await ens().pub.readContract({ address: ensEnv().registry, abi: registryAbi, functionName: 'findOwner', args: [label] });
+    return owner === zeroAddress ? null : owner;
+  },
+
+  /**
+   * Register `<label>.<parent>` and write its records. With an owner, the name
+   * is an ERC-1155 token held by that address and its `addr` record points at
+   * it. Without one, the name is reserved: no holder and no `addr` record.
+   */
+  async register(label: string, owner: Hex | null, texts: Record<string, string>): Promise<string> {
     if (!validLabel(label)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
-    if (await EnsService.isTaken(label)) throw new Error(`${subname(label, ensEnv().parent)} is taken.`);
-    const keys = Object.keys(texts);
+    const e = ensEnv();
+    const name = subname(label, e.parent);
+    if (await EnsService.isTaken(label)) throw new Error(`${name} is taken.`);
     await write(() =>
       ens().wallet.writeContract({
-        address: ensEnv().resolver,
-        abi: resolverAbi,
-        functionName: 'registerSubname',
-        args: [parentNode(), label, address, keys, keys.map((k) => texts[k])],
+        address: e.registry,
+        abi: registryAbi,
+        functionName: 'register',
+        args: [label, owner ?? zeroAddress, zeroAddress, e.resolver, owner ? OWNER_ROLES : 0n, NEVER_EXPIRES],
       }),
     );
-    return subname(label, ensEnv().parent);
-  },
-
-  async setText(name: string, key: string, value: string): Promise<Hex> {
-    if (!isManaged(name)) throw new Error(`${name} is not managed here.`);
-    return write(() =>
-      ens().wallet.writeContract({ address: ensEnv().resolver, abi: resolverAbi, functionName: 'setText', args: [namehash(name), key, value] }),
+    await write(() =>
+      ens().wallet.writeContract({ address: e.resolver, abi: resolverAbi, functionName: 'multicall', args: [recordCalls(name, owner, texts)] }),
     );
+    return name;
   },
 
   async resolve(input: string): Promise<Resolved | null> {
     const name = normalizeName(input);
     if (!name) return null;
-    if (isManaged(name)) {
-      const node = namehash(name);
-      const read = (functionName: 'addr' | 'parentOf') =>
-        ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName, args: [node] });
-      const text = (key: string) =>
-        ens().pub.readContract({ address: ensEnv().resolver, abi: resolverAbi, functionName: 'text', args: [node, key] });
-      const [parent, address, receive] = await Promise.all([read('parentOf'), read('addr'), text(MIST_RECEIVE_KEY)]);
-      if (parent === zeroHash) return null;
-      return {
-        name,
-        address: address === zeroAddress ? null : (address as Hex),
-        mistReceive: decodeReceive(receive),
-        managed: true,
-      };
-    }
-    // Names outside the parent: through the Universal Resolver, where the chain has one.
+    const label = managedLabel(name);
     try {
-      const [address, receive] = await Promise.all([
+      const [taken, owner, address, receive] = await Promise.all([
+        label ? EnsService.isTaken(label) : false,
+        label ? EnsService.owner(label) : null,
         ens().pub.getEnsAddress({ name }),
         ens().pub.getEnsText({ name, key: MIST_RECEIVE_KEY }),
       ]);
-      if (!address && !receive) return null;
-      return { name, address: address ?? null, mistReceive: decodeReceive(receive), managed: false };
+      if (label ? !taken : !address && !receive) return null;
+      return { name, address: address ?? null, mistReceive: decodeReceive(receive), managed: !!label, owner };
     } catch {
       return null;
     }
