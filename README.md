@@ -11,7 +11,8 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | `web/` | Next.js app: landing page, `/app` console, API routes and services |
 | `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc` |
 | `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `AgentResolver` (operator-gated ENS resolver), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
-| `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer |
+| `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer, `MemberRegistry`, `MarketEscrow` and the Committee account |
+| `scripts/committee/` | Hedera SDK helper behind `hedera.sh`: creates the Committee account and signs its transactions with the threshold key list |
 | `scripts/dev.sh` | Local chain: anvil with MIST core, test USDC and the resolver |
 | `scripts/sepolia-ens.sh` | Sepolia ENSv2: `mistcash.eth`, the `agent` `UserRegistry` and a `PermissionedResolver`, with the app's operator roles |
 | `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
@@ -28,7 +29,17 @@ scripts/hedera.sh up                      # deploys what is missing, seeds the p
 (cd web && npm install && npm run dev)    # http://localhost:3000
 ```
 
-`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. `scripts/hedera.sh add-liquidity HBAR` adds HBAR and the TestUSDC it takes to the pool at its current price: relay fees take HBAR out of the pool, so it needs topping up. `scripts/hedera.sh status` prints the deployment and balances.
+`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. `scripts/hedera.sh add-liquidity HBAR` adds HBAR and the TestUSDC it takes to the pool at its current price: relay fees take HBAR out of the pool, so it needs topping up. `scripts/hedera.sh status` prints the deployment, the marketplace contracts' on-chain wiring and balances. `up` sets its keys in `web/.env.local` and keeps every other line.
+
+### Marketplace contracts
+
+`scripts/hedera.sh market` (run by `up`) deploys the marketplace and writes the addresses to `.dev/hedera.json` and `web/.env.local` (`MARKET_REGISTRY_ADDRESS`, `MARKET_ESCROW_ADDRESS`, `MARKET_OPERATOR_ADDRESS`, `MARKET_COMMITTEE_ACCOUNT`, `MARKET_COMMITTEE_ADDRESS`, `MARKET_START_BLOCK`):
+
+- **Committee.** A native Hedera account whose key is a 2-of-3 threshold key list (`COMMITTEE_THRESHOLD`, `COMMITTEE_MEMBERS`). The three member keys are in `.dev/committee-keys.json` (mode 600). Contracts see the account's long-zero EVM address as `msg.sender`, and that address is the `MarketEscrow`'s immutable `committee`.
+- **`MemberRegistry`.** The deployer owns it. Its operator is the address of `.dev/sepolia-ens-operator.key`, the app's `ENS_OPERATOR_KEY`, which binds Member names. The script tops it up to `OPERATOR_HBAR` (10) HBAR.
+- **`MarketEscrow`.** Built on that registry, TestUSDC and the Committee, with an accept window of 24 hours, an inspection window of 72 hours and a response window of 72 hours. The deployer owns it, and the Platform Fee goes to the deployer unless `MARKET_FEE_ADDRESS` names another address.
+
+`scripts/hedera.sh market-proof` shows the Committee rules. It deploys a throwaway registry and Escrow with 15-minute windows on the same Committee, takes a Job to a responded Dispute, and sends `rule` from the Committee account. One member key is refused with `INVALID_SIGNATURE`, and two member keys sign a successful Ruling. `status` prints its transaction under `threshold proof`.
 
 Your browser wallet needs testnet HBAR (from the [Hedera faucet](https://portal.hedera.com/faucet)): it pays for its own reserve join, deposits and test-USDC mints. Every spend is relayed and pays for itself.
 
