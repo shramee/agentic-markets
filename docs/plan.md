@@ -19,7 +19,7 @@ The author gave Claude the plan in the next section and this instruction:
 
 ## Decisions
 
-- **Dev chain.** One anvil (31337) hosts MIST core (deployed by the workbench's `core-deploy/scripts/deploy.sh`), and a 6-decimal `TestUSDC`. It stands in for Hedera. `scripts/dev.sh` writes `web/.env.local`.
+- **Dev chain.** One anvil (31337) hosts MIST core (deployed by the workbench's `core-deploy/scripts/deploy.sh`) and a 6-decimal `TestUSDC`. It stands in for Hedera. `scripts/dev.sh` writes `web/.env.local`.
 - **USDC with 6 decimals.** MIST note amounts are `uint64`, so an 18-decimal token caps a note at about 18 tokens. Six decimals lift that cap well past any agent budget.
 - **Relayed spends.** Spends and joins carry their own authorization, so the relayer submits them. This keeps the treasury owner's address out of the funding transaction, which is the point of the product.
 - **Private pay-to-.eth.** `mist.receive` holds a MIST note owner and an X-Wing inbox key. The payer creates a note for that owner and seals its opening to the inbox. Agents have MIST identities derived from their keys, and the console can sweep their inbox. Treasuries can claim a receive name with no address record.
