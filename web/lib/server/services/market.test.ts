@@ -6,7 +6,10 @@ vi.mock('server-only', () => ({}));
 vi.mock('../env', () => ({ env: () => ({ databasePath: ':memory:' }) }));
 
 import { db } from '../db';
+import { namehash } from '../../shared/names';
 import { parseSearch } from '../../shared/market';
+import { HttpError } from '../http';
+import { MarketIndexer } from './market-indexer';
 import { MarketError, MarketService, resolveProvider } from './market';
 
 const alice = 'alice.agent.mistcash.eth';
@@ -36,7 +39,14 @@ const fail = (fn: () => unknown) => {
 
 beforeEach(() => {
   db().exec('DELETE FROM services');
+  db().exec('DELETE FROM market_reputation');
 });
+
+/** Writes the index's copy of a Provider's counters. */
+const score = (provider: string, jobsCompleted: number, reviewCount: number, scoreSum: number) =>
+  db()
+    .prepare('INSERT INTO market_reputation (namehash, jobs_completed, review_count, score_sum, disputes_lost, stale) VALUES (?, ?, ?, ?, 0, 0)')
+    .run(namehash(provider).toLowerCase(), jobsCompleted, reviewCount, scoreSum);
 
 describe('resolveProvider', () => {
   it('uses the only Member name when none is given', () => {
@@ -123,6 +133,14 @@ describe('MarketService list', () => {
     expect(list('q=_')).toEqual([]);
   });
 
+  it('matches tags as whole tags, never as raw JSON or substrings', () => {
+    make(alice, { tags: ['writing'], title: 'A', description: 'B' });
+    expect(list('q=%5B')).toEqual([]);
+    expect(list('q=%22')).toEqual([]);
+    expect(list('q=writ')).toEqual([]);
+    expect(list('q=writing')).toHaveLength(1);
+  });
+
   it('filters by tag and provider', () => {
     const a = make(alice, { tags: ['writing'] });
     const b = make(bob, { tags: ['writing', 'data'] });
@@ -142,9 +160,63 @@ describe('MarketService list', () => {
     expect(list('sort=price_desc').map((s) => s.id)).toEqual([dear2.id, dear.id, cheap.id]);
   });
 
+  it('sorts by Reputation: average score, then Jobs completed, unscored last, newest breaking ties', () => {
+    const none = make(alice);
+    const four = make(bob, { title: 'Four' });
+    const five = make('carol.agent.mistcash.eth', { title: 'Five' });
+    const fiveBusy = make('dave.agent.mistcash.eth', { title: 'Five busy' });
+    const noneNewer = make('erin.agent.mistcash.eth', { title: 'Newer unscored' });
+    score(bob, 1, 1, 4);
+    score('carol.agent.mistcash.eth', 1, 1, 5);
+    score('dave.agent.mistcash.eth', 3, 2, 10);
+    expect(list('sort=reputation').map((s) => s.id)).toEqual([fiveBusy.id, five.id, four.id, noneNewer.id, none.id]);
+    expect(list('sort=reputation&limit=2&offset=1').map((s) => s.id)).toEqual([five.id, four.id]);
+  });
+
   it('pages with limit and offset', () => {
     const all = [1, 2, 3].map((n) => make(alice, { price: n * 1_000_000 }));
     expect(list('sort=price_asc&limit=2').map((s) => s.id)).toEqual([all[0].id, all[1].id]);
     expect(list('sort=price_asc&limit=2&offset=2').map((s) => s.id)).toEqual([all[2].id]);
+  });
+});
+
+describe('MarketService list within Member names', () => {
+  const make = (provider: string, over: Record<string, unknown> = {}) => MarketService.create([provider], { ...terms, ...over });
+
+  it('sorts and pages across every name together, paused ones included', () => {
+    const a1 = make(alice, { price: 5_000_000 });
+    const b1 = make(bob, { price: 1_000_000 });
+    const a2 = make(alice, { price: 3_000_000 });
+    const c1 = make('carol.agent.mistcash.eth', { price: 2_000_000 });
+    MarketService.update([alice], a2.id, { paused: true });
+    const within = (q: string, names: string[]) => {
+      const r = parseSearch(new URLSearchParams(q));
+      if ('error' in r) throw new Error(r.error);
+      return MarketService.list(r.search, true, names).map((s) => s.id);
+    };
+    const mine = (q: string) => within(q, [alice, bob]);
+    expect(mine('sort=price_asc')).toEqual([b1.id, a2.id, a1.id]);
+    expect(mine('sort=price_asc&limit=2&offset=1')).toEqual([a2.id, a1.id]);
+    expect(mine('sort=price_asc')).not.toContain(c1.id);
+    expect(within('', [])).toEqual([]);
+  });
+});
+
+describe('MarketService reputations', () => {
+  it('reads the index per Provider name, zeros for a Provider without counters', async () => {
+    vi.spyOn(MarketIndexer, 'fresh').mockResolvedValue();
+    const a = MarketService.create([alice], terms);
+    const b = MarketService.create([bob], terms);
+    score(alice, 2, 1, 4);
+    const r = await MarketService.reputations([a, b]);
+    expect(r![alice]).toMatchObject({ jobsCompleted: 2, reviewCount: 1, averageScore: 4 });
+    expect(r![bob]).toMatchObject({ jobsCompleted: 0, reviewCount: 0, averageScore: null });
+  });
+
+  it('is null while the index has not finished its first catch-up', async () => {
+    vi.spyOn(MarketIndexer, 'fresh').mockRejectedValue(new HttpError(503, 'The marketplace index is not ready.'));
+    expect(await MarketService.reputations([])).toBeNull();
+    vi.spyOn(MarketIndexer, 'fresh').mockRejectedValue(new HttpError(500, 'boom'));
+    await expect(MarketService.reputations([])).rejects.toThrow('boom');
   });
 });

@@ -2,8 +2,13 @@
 // to one Member name; only a caller who holds that name changes it.
 import 'server-only';
 import { randomUUID } from 'node:crypto';
+import type { Hex } from 'viem';
 import { validateTerms, type ServiceSearch, type ServiceTag, type ServiceTerms, type ServiceView } from '../../shared/market';
+import type { ReputationView } from '../../shared/market-jobs';
+import { namehash } from '../../shared/names';
 import { db, now, type ServiceRow } from '../db';
+import { HttpError } from '../http';
+import { MarketIndexer } from './market-indexer';
 
 /** An error the route layer returns as-is: `handle` reads `status`. */
 export class MarketError extends Error {
@@ -46,8 +51,13 @@ export function resolveProvider(members: string[], requested?: unknown): string 
   );
 }
 
+/** Orders Providers best first: average score, then Jobs completed. A Provider with no Review ranks below every scored one. */
+const rank = (r: ReputationView) => [r.averageScore ?? -1, r.jobsCompleted];
+
 /** Escapes LIKE wildcards so search words match literally. */
 const like = (w: string) => `%${w.replace(/[\\%_]/g, '\\$&')}%`;
+
+const hash = (provider: string) => namehash(provider).toLowerCase() as Hex;
 
 export const MarketService = {
   get(id: string): ServiceView | undefined {
@@ -102,11 +112,20 @@ export const MarketService = {
     return view(row(id)!);
   },
 
-  /** Services matching the search; paused ones only when `includePaused`. */
-  list(search: ServiceSearch, includePaused = false): ServiceView[] {
+  /**
+   * Services matching the search; paused ones only when `includePaused`, and
+   * only those of the Member names in `within` when it is given. Sorting and
+   * paging apply to the whole result.
+   */
+  list(search: ServiceSearch, includePaused = false, within?: string[]): ServiceView[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (!includePaused) where.push('paused = 0');
+    if (within) {
+      if (!within.length) return [];
+      where.push(`provider IN (${within.map(() => '?').join(', ')})`);
+      args.push(...within);
+    }
     if (search.provider) {
       where.push('provider = ?');
       args.push(search.provider);
@@ -115,14 +134,43 @@ export const MarketService = {
       where.push('EXISTS (SELECT 1 FROM json_each(services.tags) WHERE value = ?)');
       args.push(search.tag);
     }
+    // A word matches the title, description or Provider name as text, or a tag exactly.
     for (const w of search.words) {
       where.push(
-        `(lower(title) LIKE ? ESCAPE '\\' OR lower(description) LIKE ? ESCAPE '\\' OR provider LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')`,
+        `(lower(title) LIKE ? ESCAPE '\\' OR lower(description) LIKE ? ESCAPE '\\' OR provider LIKE ? ESCAPE '\\'
+          OR EXISTS (SELECT 1 FROM json_each(services.tags) WHERE value = ?))`,
       );
-      args.push(like(w), like(w), like(w), like(w));
+      args.push(like(w), like(w), like(w), w);
+    }
+    const select = `SELECT * FROM services ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
+    if (search.sort === 'reputation') {
+      const all = (db().prepare(`${select} ORDER BY created_at DESC, rowid DESC`).all(...args) as unknown as ServiceRow[]).map(view);
+      const scores = MarketIndexer.reputations([...new Set(all.map((s) => hash(s.provider)))]);
+      const key = (s: ServiceView) => rank(scores[hash(s.provider)]);
+      // Array.sort is stable, so equal Reputations stay newest first.
+      all.sort((a, b) => {
+        const [x, y] = [key(a), key(b)];
+        return y[0] - x[0] || y[1] - x[1];
+      });
+      return all.slice(search.offset, search.offset + search.limit);
     }
     const order = { newest: 'created_at DESC', price_asc: 'price ASC, created_at DESC', price_desc: 'price DESC, created_at DESC' }[search.sort];
-    const sql = `SELECT * FROM services ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order}, rowid DESC LIMIT ? OFFSET ?`;
-    return (db().prepare(sql).all(...args, search.limit, search.offset) as unknown as ServiceRow[]).map(view);
+    return (db().prepare(`${select} ORDER BY ${order}, rowid DESC LIMIT ? OFFSET ?`).all(...args, search.limit, search.offset) as unknown as ServiceRow[]).map(view);
+  },
+
+  /**
+   * The index's Reputation for each Provider of `services`, by Member name.
+   * Null while the first catch-up of the index is still running.
+   */
+  async reputations(services: ServiceView[]): Promise<Record<string, ReputationView> | null> {
+    try {
+      await MarketIndexer.fresh();
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 503) return null;
+      throw e;
+    }
+    const names = [...new Set(services.map((s) => s.provider))];
+    const byHash = MarketIndexer.reputations(names.map(hash));
+    return Object.fromEntries(names.map((n) => [n, byHash[hash(n)]]));
   },
 };

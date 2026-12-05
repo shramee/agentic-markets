@@ -30,8 +30,8 @@ export interface ServiceTerms {
   tags: ServiceTag[];
 }
 
-export type ServiceSort = 'newest' | 'price_asc' | 'price_desc';
-export const SERVICE_SORTS: readonly ServiceSort[] = ['newest', 'price_asc', 'price_desc'];
+export type ServiceSort = 'newest' | 'price_asc' | 'price_desc' | 'reputation';
+export const SERVICE_SORTS: readonly ServiceSort[] = ['newest', 'price_asc', 'price_desc', 'reputation'];
 
 const isTag = (t: unknown): t is ServiceTag => (SERVICE_TAGS as readonly unknown[]).includes(t);
 
