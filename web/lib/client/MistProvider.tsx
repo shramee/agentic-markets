@@ -8,6 +8,7 @@ import { useAccount, useBalance, useBlockNumber, useConfig, usePublicClient, use
 import { signMessage } from 'wagmi/actions';
 import { MistClient, ownerOf, type StorageAdapter } from '@mistcash/sdk';
 import type { PublicConfig } from '@/lib/shared/config';
+import { customerKey as deriveCustomerKey } from '@/lib/shared/customer-key';
 import { inboxKeys, open, type Envelope, type MistReceive } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
 import type { RelayQuote } from '@/lib/shared/relay';
@@ -66,6 +67,8 @@ export interface MistState {
   payPrivately: (name: string, receive: MistReceive, amount: bigint, quote: RelayQuote) => Promise<Hex | null>;
   claimMemberName: (label: string) => Promise<boolean>;
   checkInbox: () => Promise<number>;
+  /** The private key of this identity's `index`th one-time Customer key. */
+  customerKey: (index: number) => Hex;
   /** Run `fn` as a task with these stages; `step(label)` moves to a stage. */
   runTask: <T>(label: string, stages: string[], fn: (step: (s: string) => void) => Promise<T>) => Promise<T | null>;
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -312,6 +315,14 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     return added;
   }, [session, memberName, api, publicClient, config.startBlock, refresh]);
 
+  const customerKey = useCallback(
+    (index: number) => {
+      if (!session) throw new Error('Unlock your MIST identity first.');
+      return deriveCustomerKey(session.secret, index);
+    },
+    [session],
+  );
+
   const value = useMemo<MistState>(
     () => ({
       config,
@@ -339,10 +350,11 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       payPrivately,
       claimMemberName,
       checkInbox,
+      customerKey,
       runTask,
       api,
     }),
-    [config, publicClient, address, session, view, publicUsdc, native, backend, memberName, task, wallet, error, unlock, refresh, faucet, addToTreasury, quote, withdraw, payPrivately, claimMemberName, checkInbox, runTask, api],
+    [config, publicClient, address, session, view, publicUsdc, native, backend, memberName, task, wallet, error, unlock, refresh, faucet, addToTreasury, quote, withdraw, payPrivately, claimMemberName, checkInbox, customerKey, runTask, api],
   );
 
   return <MistContext.Provider value={value}>{children}</MistContext.Provider>;
