@@ -4,8 +4,9 @@
 # native HBAR / TestUSDC pool, the RelayRouter, a funded relayer, and
 # web/.env.local for the app.
 #
-#   scripts/hedera.sh up       Deploy what is missing, seed the pool, write env
-#   scripts/hedera.sh status   Print the deployment and balances
+#   scripts/hedera.sh up                   Deploy what is missing, seed the pool, write env
+#   scripts/hedera.sh add-liquidity HBAR   Add HBAR and TestUSDC to the pool at its price
+#   scripts/hedera.sh status               Print the deployment and balances
 #
 # Keys: HEDERA_DEPLOYER_KEY (default: PRIVATE_KEY in $MIST_DIR/core-deploy/.env)
 # owns the MIST deployment and pays for deploys. The relayer key is generated
@@ -110,41 +111,51 @@ uniswap() {
 
 pool_key() { echo "($NATIVE,$(book usdc),$POOL_FEE,$TICK_SPACING,$NATIVE)"; }
 
+pool_id() { cast keccak "$(cast abi-encode 'f(address,address,uint24,int24,address)' $NATIVE "$(book usdc)" $POOL_FEE $TICK_SPACING $NATIVE)"; }
+sqrt_price() { cast call "$(book stateView)" 'getSlot0(bytes32)(uint160,int24,uint24,uint24)' "$(book poolId)" --rpc-url "$RPC_URL" | head -1 | awk '{print $1}'; }
+
 pool() {
-  local key id
-  key=$(pool_key)
-  id=$(cast keccak "$(cast abi-encode 'f(address,address,uint24,int24,address)' $NATIVE "$(book usdc)" $POOL_FEE $TICK_SPACING $NATIVE)")
-  put poolId "$id"
-  local sqrt; sqrt=$(cast call "$(book stateView)" 'getSlot0(bytes32)(uint160,int24,uint24,uint24)' "$id" --rpc-url "$RPC_URL" | head -1 | awk '{print $1}')
-  if [[ "$sqrt" != "0" ]]; then
+  put poolId "$(pool_id)"
+  if [[ "$(sqrt_price)" != "0" ]]; then
     echo "== pool already initialized"
     return
   fi
-  # Inside the EVM, HBAR counts in tinybars (8 decimals); TestUSDC has 6.
-  read -r sqrt_price liquidity hbar_tiny usdc_units < <(python3 - "$SEED_HBAR" "$HBAR_PRICE" <<'PY'
+  # Inside the EVM, HBAR counts in tinybars (8 decimals); TestUSDC has 6:
+  # the price is USDC units per tinybar (token1 / token0).
+  local sqrt
+  sqrt=$(python3 -c "from decimal import Decimal as D, getcontext; getcontext().prec = 80; print(int((D('$HBAR_PRICE') * 10**6 / 10**8).sqrt() * D(2)**96))")
+  echo "== opening the pool at $HBAR_PRICE USDC/HBAR"
+  send "$(book positionManager)" 'initializePool((address,address,uint24,int24,address),uint160)' "$(pool_key)" "$sqrt"
+  add_liquidity "$SEED_HBAR"
+}
+
+# Full-range liquidity: $1 HBAR and the TestUSDC it takes at the pool's current price.
+add_liquidity() {
+  local hbar=$1 liquidity hbar_tiny usdc_units
+  read -r liquidity hbar_tiny usdc_units < <(python3 - "$hbar" "$(sqrt_price)" <<'PY'
 import sys
 from decimal import Decimal, getcontext
 getcontext().prec = 80
-hbar, price = Decimal(sys.argv[1]), Decimal(sys.argv[2])
+hbar, sqrt_x96 = Decimal(sys.argv[1]), Decimal(sys.argv[2])
 tiny = int(hbar * 10**8)
-p = price * 10**6 / 10**8                      # USDC units per tinybar (token1 / token0)
-Q96 = Decimal(2) ** 96
-sp = p.sqrt()
-sqrt_price = int(sp * Q96)
+sp = sqrt_x96 / Decimal(2) ** 96
 # Full range, tick spacing 60: ticks +-887220.
 sa = Decimal(1.0001) ** (Decimal(-887220) / 2)
 sb = Decimal(1.0001) ** (Decimal(887220) / 2)
 L = int(Decimal(tiny) * sp * sb / (sb - sp))   # liquidity from amount0
 usdc = int(Decimal(L) * (sp - sa)) + 1
-print(sqrt_price, L, tiny, usdc)
+print(L, tiny, usdc)
 PY
 )
-  echo "== seeding pool: $SEED_HBAR HBAR + $(python3 -c "print($usdc_units/1e6)") TestUSDC at $HBAR_PRICE USDC/HBAR"
-  local usdc posm permit2; usdc=$(book usdc); posm=$(book positionManager); permit2=$(book permit2)
-  send "$usdc" 'faucet(address,uint256)' "$DEPLOYER" 1000000000
+  echo "== adding $hbar HBAR + $(python3 -c "print($usdc_units/1e6)") TestUSDC to the pool"
+  local usdc posm permit2 key; usdc=$(book usdc); posm=$(book positionManager); permit2=$(book permit2); key=$(pool_key)
+  local need=$((usdc_units + usdc_units / 50))
+  while (( need > 0 )); do
+    send "$usdc" 'faucet(address,uint256)' "$DEPLOYER" $(( need > 1000000000 ? 1000000000 : need ))
+    need=$(( need - 1000000000 ))
+  done
   send "$usdc" 'approve(address,uint256)' "$permit2" "$(cast max-uint)"
   send "$permit2" 'approve(address,address,uint160,uint48)' "$usdc" "$posm" "$(cast max-uint uint160)" 281474976710655
-  send "$posm" 'initializePool((address,address,uint24,int24,address),uint160)' "$key" "$sqrt_price"
   # MINT_POSITION, SETTLE_PAIR, SWEEP(native) back to the deployer.
   local mint settle sweep data
   mint=$(cast abi-encode 'f((address,address,uint24,int24,address),int24,int24,uint256,uint128,uint128,address,bytes)' \
@@ -154,7 +165,7 @@ PY
   data=$(cast abi-encode 'f(bytes,bytes[])' 0x020d14 "[$mint,$settle,$sweep]")
   # msg.value goes over JSON-RPC in weibars (18 decimals): the 2% slippage cap, in HBAR.
   send "$posm" 'modifyLiquidities(bytes,uint256)' "$data" "$(($(date +%s) + 600))" \
-    --value "$(python3 -c "print(int($SEED_HBAR * 1.02 * 10**18))")"
+    --value "$(python3 -c "print(int($hbar * 1.02 * 10**18))")"
 }
 
 router() {
@@ -212,6 +223,11 @@ case "${1:-up}" in
     write_env
     "$0" status
     ;;
+  add-liquidity)
+    [[ -n "${2:-}" ]] || die "usage: scripts/hedera.sh add-liquidity HBAR"
+    keys
+    add_liquidity "$2"
+    ;;
   status)
     [[ -f "$BOOK" ]] || die "no deployment yet: scripts/hedera.sh up"
     keys
@@ -219,5 +235,5 @@ case "${1:-up}" in
     echo "deployer:  $DEPLOYER $(cast balance "$DEPLOYER" --rpc-url "$RPC_URL" --ether) HBAR"
     echo "relayer:   $RELAYER $(cast balance "$RELAYER" --rpc-url "$RPC_URL" --ether) HBAR"
     ;;
-  *) sed -n 3,11p "$0"; exit 1 ;;
+  *) sed -n 3,13p "$0"; exit 1 ;;
 esac
