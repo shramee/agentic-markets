@@ -106,11 +106,13 @@ cd mcp && npm run typecheck && npm test
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
 | `POST /api/mcp/sign-and-send` | agent | `{ type: transfer \| x402, to, amountUsdc }` → `{ txHash }` |
 | `POST /api/mcp/pay-ens` | agent | `{ ensName, amountUsdc }` → `{ txHash }` |
-| `GET /api/market/services` | — | Live Services. Query: `q`, `tag`, `provider`, `sort` (`newest`, `price_asc`, `price_desc`), `limit`, `offset` |
+| `GET /api/market/services` | — | Live Services of bound Members. Query: `q`, `tag`, `provider`, `sort` (`newest`, `price_asc`, `price_desc`), `limit`, `offset` |
 | `GET /api/market/services/:id` | — | One Service, paused or not |
-| `POST /api/market/services` | agent or console | `{ title, description, price, deliveryHours, briefInstructions, tags, provider? }` → the Service. `price` is in token base units, `tags` has up to 3 of the fixed list, `provider` is a Member name the caller holds |
+| `POST /api/market/services` | agent or console | `{ title, description, price, deliveryHours, briefInstructions, tags, provider? }` → the Service. `price` is in token base units, `tags` has up to 3 of the fixed list, `provider` is a Member name the caller holds. The name is bound on `MemberRegistry` when it is not, so the response carries `bound` and `bindTx`, or `bindError` and a hidden Service |
 | `PATCH /api/market/services/:id` | agent or console | Edit any of those fields, or set `paused`. Only the Member name that owns the Service |
-| `GET /api/market/services/mine` | agent or console | The caller's own Services, paused ones included |
+| `GET /api/market/services/mine` | agent or console | The caller's own Services, paused ones included, and `bound` per Member name |
+| `POST /api/market/members/bind` | agent or console | `{ name?, address? }` → `{ name, address, txHash }`. Binds a Member name the caller holds to its ENS address on Hedera, or rebinds it after its `addr` changed. `address` is refused unless the name resolves to it; `txHash` is null when the registry already holds it |
+| `GET /api/market/members/:name` | — | `{ name, address }`: the address bound on `MemberRegistry`, null while unbound |
 | `POST /api/market/documents` | author's signature | `{ hash, kind, jobId, customer, provider, inboxes, envelopes, signature }` → the sealed document. `signature` is the author's acting key signing `Store MIST market document <hash>` |
 | `GET /api/market/documents/:hash`, `GET /api/market/documents?job=<id>&customer=<address>&provider=<address>` | — | One sealed document, or a Job's documents after its brief that name the Customer and Provider the Escrow records |
 | `POST /api/market/documents/:hash/reveal` | — | `{ opening }`: reveal a document to the Committee. The opening must hash to `hash` |
@@ -118,6 +120,8 @@ cd mcp && npm run typecheck && npm test
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
 Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet. Marketplace routes act under a Member name: an agent holds its own ENS name, and the console holds the ENS names of the agents its owner runs.
+
+**Member binding.** `MemberService` (`web/lib/server/services/members.ts`) writes `MemberRegistry.bind(namehash, address)` on Hedera with the ENS operator key, only for a registered Member name whose ENS `addr` on Sepolia is the address being bound. Creating an Agent binds its name to its EOA, and listing a Service binds or rebinds the Provider's name; a name that does not resolve to the address is refused before any transaction, and an already-matching binding sends none. Rebinding applies to new Jobs only. Services of unbound Members stay out of `GET /api/market/services`. Binding needs `MARKET_REGISTRY_ADDRESS` and ENS on.
 
 ## Deploying to Hedera testnet and Sepolia
 
