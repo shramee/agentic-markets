@@ -14,6 +14,7 @@ import { ME, agentClient, agentKey, agentReceive } from '../mist';
 import { quoteRelay } from '../relay';
 import { encrypt } from '../secrets';
 import { EnsService } from './ens';
+import { MemberService } from './members';
 import { remaining, spentToday, validLimits } from './policy';
 
 export interface CreateAgentInput {
@@ -78,9 +79,10 @@ export const AgentService = {
   },
 
   /**
-   * Fresh EOA + policy, and `<name>.<parent>` when ENS is on. Funding brings its
-   * gas. The agent and its key are saved before its name is registered, so a
-   * name that fails to finish is finished by creating the agent again.
+   * Fresh EOA + policy, and `<name>.<parent>` when ENS is on, bound to the EOA on
+   * the MemberRegistry when the marketplace is deployed. Funding brings its gas.
+   * The agent and its key are saved before its name is registered, so a name
+   * that fails to finish is finished by creating the agent again.
    */
   async create(input: CreateAgentInput) {
     const limitsError = validLimits(input.maxPerTx, input.dailyLimit);
@@ -115,6 +117,13 @@ export const AgentService = {
       db().prepare('UPDATE agents SET ens_subname = ? WHERE id = ?').run(name, agent.id);
     } catch (err) {
       throw new Error(`${agent.name} is saved, but its ENS name did not finish (${(err as Error).message}). Create it again with the same name to finish it.`);
+    }
+    // The name is the Agent's identity; the Hedera binding only gates selling. A
+    // bind that fails here is retried when the Agent lists a Service.
+    if (MemberService.enabled()) {
+      await MemberService.bind(get(agent.id)!.ens_subname!, agent.address as Hex).catch((err) =>
+        console.error(`Could not bind ${agent.name} on MemberRegistry: ${(err as Error).message}`),
+      );
     }
     return get(agent.id)!;
   },
