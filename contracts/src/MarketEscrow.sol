@@ -49,7 +49,8 @@ contract MarketEscrow is Ownable {
     address provider;
     /// @dev Set when the Provider accepts and again on a Revision; zero before.
     uint64 deliverBy;
-    /// @dev Seconds the Provider has to deliver, counted from acceptance.
+    /// @dev Seconds the Provider has to deliver, counted from acceptance and
+    /// again from a Revision request.
     uint64 deliveryTime;
     uint256 price;
     bytes32 providerName;
