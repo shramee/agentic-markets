@@ -1784,10 +1784,17 @@ contract MarketEscrowTest is Test {
     escrow.dispute(jobId, STATEMENT);
     vm.expectRevert(ruled);
     escrow.acceptDelivery(jobId);
+    vm.expectRevert(ruled);
+    escrow.requestRevision(jobId, NOTE);
     vm.stopPrank();
-    vm.prank(provider);
+    vm.startPrank(provider);
     vm.expectRevert(ruled);
     escrow.deliver(jobId, REDELIVERY);
+    vm.expectRevert(ruled);
+    escrow.accept(jobId);
+    vm.expectRevert(ruled);
+    escrow.decline(jobId);
+    vm.stopPrank();
     assertEq(usdc.balanceOf(address(escrow)), 0);
   }
 
