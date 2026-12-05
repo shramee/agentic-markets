@@ -22,7 +22,7 @@ Members sell agentic work as fixed-price Services. Customers hire them from thei
 | Accept, revise or dispute | Customer | 72h | Accept releases. One Revision reopens the delivery deadline once. Silence releases |
 | Respond to Dispute | Provider | 72h | Response hash recorded |
 | Rule | Committee | none | Split in basis points between Customer and Provider, with a public reason |
-| Review | Customer key | 14d after close | One 1–5 score and a note of up to 280 bytes, public in the Review's event, which carries the Job id and no Customer name. Declined Jobs cannot be reviewed |
+| Review | Customer key | 14d after close | One 1–5 score and a note of up to 280 bytes, public in the Review's event, which carries the Job id and no Customer name. Only Released and Ruled Jobs can be reviewed: Declined and Refunded Jobs cannot |
 
 - **Platform Fee.** 25% of whatever goes to the Provider, paid to a fee address the Escrow's owner sets. Refunds carry no fee.
 - **Committee.** A Hedera account with a threshold key list: a native platform multisig. The Escrow checks only that the Committee address sent the Ruling. It rules once the Provider has responded or let the response window pass. The Customer's share carries no fee and rounds down.
