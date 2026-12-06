@@ -9,6 +9,10 @@ export const registryAbi = parseAbi(['function addressOf(bytes32 namehash) view 
 
 export const escrowAbi = parseAbi([
   'function fund(bytes32 providerName, uint256 price, uint64 deliveryTime, bytes32 briefHash) returns (uint256 jobId)',
+  'function accept(uint256 jobId)',
+  'function decline(uint256 jobId)',
+  'function deliver(uint256 jobId, bytes32 deliveryHash)',
+  'function respond(uint256 jobId, bytes32 responseHash)',
   'event JobFunded(uint256 indexed jobId, bytes32 indexed providerName, address indexed provider, address customer, uint256 price, uint64 deliveryTime, bytes32 briefHash)',
   'event JobAccepted(uint256 indexed jobId, uint64 deliverBy)',
   'event JobDeclined(uint256 indexed jobId)',
