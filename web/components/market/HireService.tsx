@@ -1,11 +1,13 @@
 'use client';
 // Hire a Service from the Treasury. The dashboard shows the Job's terms, the
 // one-time Customer key that will fund it and the relay fee before proving.
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { AddressLink, TxLink } from '@/components/console/Links';
 import { RelayFee, useRelayQuote } from '@/components/console/RelayFee';
 import { useToken } from '@/components/console/format';
+import { sectionHref } from '@/components/console/sections';
 import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
 import { HIRE_STAGES, hire, nextCustomerKey, providerParty, type CustomerKey, type Hired, type ProviderParty } from '@/lib/client/hire';
 import { fundingNeeded } from '@/lib/shared/customer-key';
@@ -127,7 +129,7 @@ function HireModal({ service, onClose }: { service: ServiceView; onClose: () => 
   const need = key ? fundingNeeded(service.price, key, config.customerGas) : null;
   const fee = useRelayQuote(key && need?.withdraw && !hired ? { recipient: key.account.address, gas: need.gas } : null);
   const fromTreasury = need ? need.amount + (need.withdraw && fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n) : 0n;
-  const short = need?.withdraw && fee.quote && fromTreasury > shielded;
+  const short = need?.withdraw && fromTreasury > shielded;
   const ready = !!key && !!provider && !!brief.trim() && !!need && (!need.withdraw || !!fee.quote) && !short;
 
   const go = async () => {
@@ -245,6 +247,11 @@ function HireModal({ service, onClose }: { service: ServiceView; onClose: () => 
               <button className="btn coral block" disabled={!!task || !ready} onClick={go}>
                 Prove and hire for {t.format(service.price)} {t.symbol}
               </button>
+              {short && (
+                <div className="notice">
+                  Your Treasury holds {t.format(shielded)} {t.symbol}. <Link href={sectionHref('overview')}>Top it up on the Dashboard</Link> first.
+                </div>
+              )}
               {!task && !ready && !prepError && (
                 <span className="why">
                   {!brief.trim() ? 'Needs a brief' : short ? `Needs ${t.format(fromTreasury)} ${t.symbol} shielded with the relay fee, holds ${t.format(shielded)}` : 'Reading the Customer key and Provider'}
