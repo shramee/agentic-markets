@@ -4,7 +4,7 @@
 // every console action with its progress stages.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { bytesToHex, encodeFunctionData, erc20Abi, parseAbi, parseUnits, type Hex, type PublicClient } from 'viem';
-import { useAccount, useBalance, useBlockNumber, useConfig, usePublicClient, useReadContract } from 'wagmi';
+import { useAccount, useBalance, useConfig, usePublicClient, useReadContract } from 'wagmi';
 import { privateKeyToAccount } from 'viem/accounts';
 import { signMessage } from 'wagmi/actions';
 import { MistClient, ownerOf, type StorageAdapter } from '@mistcash/sdk';
@@ -20,6 +20,9 @@ import { getProver } from './prover';
 import type { SpentStore } from './customer-keys';
 import { loadWallet, localStore, saveWallet } from './storage';
 import { ME, MistTreasuryService } from './treasury';
+
+/** How often the wallet's own balances are re-read while the console is open. */
+const BALANCE_REFRESH_MS = 15_000;
 
 export interface Task {
   label: string;
@@ -97,7 +100,7 @@ async function fetchMemberName(consoleKey: string): Promise<string | null> {
 export function MistProvider({ config, children }: { config: PublicConfig; children: ReactNode }) {
   const wagmi = useConfig();
   const { address, isConnected } = useAccount();
-  // wagmi's client for the deployment's chain: one transport and one block poller for the whole console.
+  // wagmi's client for the deployment's chain: one transport for the whole console.
   const publicClient = usePublicClient({ chainId: config.chainId }) as PublicClient;
   const [wallet, setWallet] = useState<WalletStatus>(null);
   const [session, setSession] = useState<Session>();
@@ -127,22 +130,21 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     }
   }, [address, isConnected, session]);
 
-  // Wallet balances are wagmi queries, shared through the query cache and re-read on every new block.
-  const { data: native, refetch: refetchNative } = useBalance({ address, chainId: config.chainId });
+  // Wallet balances are wagmi queries, shared through the query cache. They are re-read after every
+  // console task and every BALANCE_REFRESH_MS while the tab is visible, not on every block.
+  const { data: native, refetch: refetchNative } = useBalance({
+    address,
+    chainId: config.chainId,
+    query: { refetchInterval: BALANCE_REFRESH_MS },
+  });
   const { data: publicUsdc, refetch: refetchUsdc } = useReadContract({
     address: config.book.token,
     abi: erc20Abi,
     functionName: 'balanceOf',
     args: address ? [address] : undefined,
     chainId: config.chainId,
-    query: { enabled: !!address },
+    query: { enabled: !!address, refetchInterval: BALANCE_REFRESH_MS },
   });
-  const { data: block } = useBlockNumber({ chainId: config.chainId, watch: true });
-  useEffect(() => {
-    if (!address) return;
-    void refetchNative();
-    void refetchUsdc();
-  }, [block, address, refetchNative, refetchUsdc]);
 
   const refresh = useCallback(
     async (s: Session | undefined = session) => {

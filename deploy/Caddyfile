@@ -1,3 +1,10 @@
+{
+	# HTTP/1.1 and HTTP/2 only: over HTTP/3 from the VM, Chrome stalls on the prover's 21 MB wasm.
+	servers {
+		protocols h1 h2
+	}
+}
+
 {$DOMAIN} {
 	encode zstd gzip
 	reverse_proxy app:3000
