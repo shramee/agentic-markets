@@ -73,10 +73,10 @@ const providerOf = (name: string) =>
  * Seals `body` to the agent's inbox and the Provider's, and stores it before
  * its hash goes on chain. `jobId` is 0n for a brief.
  */
-function sealAndStore(agent: AgentRow, kind: DocumentKind, jobId: bigint, party: { address: Hex; inbox: Hex }, body: string): Promise<Hex> {
+async function sealAndStore(agent: AgentRow, kind: DocumentKind, jobId: bigint, party: { address: Hex; inbox: Hex }, body: string): Promise<Hex> {
   const pk = agentKey(agent);
   const account = privateKeyToAccount(pk);
-  return sealAndStoreDocument({
+  const sealed = await sealAndStoreDocument({
     kind,
     jobId,
     customer: account.address,
@@ -86,6 +86,7 @@ function sealAndStore(agent: AgentRow, kind: DocumentKind, jobId: bigint, party:
     signMessage: (message) => account.signMessage({ message }),
     store: (request) => MarketDocuments.store({ ...request }),
   });
+  return sealed.hash;
 }
 
 /** A document on `job`, sealed to its Provider as the Member name they hold now, which must still be the Job's Provider. */
