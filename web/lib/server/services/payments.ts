@@ -44,7 +44,7 @@ export function deliver(name: string, envelope: unknown) {
 }
 
 /** Runs a write the agent signs, naming an empty gas tank as the reason it fails. */
-async function withGas<T>(fn: () => Promise<T>): Promise<T> {
+export async function withGas<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
