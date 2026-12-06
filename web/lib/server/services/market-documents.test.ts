@@ -84,7 +84,7 @@ describe('MarketDocuments store', () => {
     const env = (r.envelopes as Record<string, { kem: Hex; iv: Hex; ct: Hex }>).provider;
     for (const bad of [
       { hash: '0x12' },
-      { kind: 'dispute' },
+      { kind: 'bogus' },
       { jobId: '0' },
       { customer: 'bob' },
       { inboxes: { ...inboxes, provider: '0x1234' } },
