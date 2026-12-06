@@ -3,9 +3,12 @@
 // Each Job opens to its brief and Delivery, and the actions the Escrow's
 // windows allow: accept, request a Revision, open a Dispute, reclaim and
 // Review. Each action is sent by the Job's own Customer key.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddressLink, TxLink } from '@/components/console/Links';
 import { native, useToken } from '@/components/console/format';
+import { sectionHref } from '@/components/console/sections';
 import { useMist } from '@/lib/client/MistProvider';
 import {
   ACTION_STAGES,
@@ -74,6 +77,16 @@ export function CustomerJobs() {
     return () => clearInterval(timer);
   }, [watch, task, config, publicClient, customerKey, keyStore, api]);
 
+  // `?job=<Job id>` opens that Job once the list has loaded.
+  const wanted = useSearchParams().get('job');
+  const opening = useRef<string | null>(null);
+  useEffect(() => {
+    if (!wanted || !loaded || opening.current === wanted) return;
+    opening.current = wanted;
+    const j = loaded.jobs.find((x) => x.id.toString() === wanted);
+    if (j) setOpen(j.id);
+  }, [wanted, loaded]);
+
   const opened = loaded?.jobs.find((j) => j.id === open) ?? null;
   return (
     <section className="panel jobs" aria-label="Jobs you hired">
@@ -88,7 +101,12 @@ export function CustomerJobs() {
         {!loaded ? (
           <div className="empty">Reading your Jobs from the Escrow…</div>
         ) : loaded.jobs.length === 0 ? (
-          <div className="empty">No Jobs yet. Hire a Service and its Job appears here.</div>
+          <div className="empty">
+            No Jobs yet.
+            <Link className="btn coral" href={sectionHref('hire')}>
+              Hire a Service
+            </Link>
+          </div>
         ) : (
           <table className="log">
             <tbody>
@@ -268,7 +286,6 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
           )}
           {standing.notice && <div className="notice">{standing.notice}</div>}
           {error && !task && <div className="notice error">{error}</div>}
-          {noGas && standing.actions.length > 0 && <div className="notice">This Customer key holds no {config.nativeSymbol} for gas.</div>}
 
           {form === null && standing.actions.length > 0 && (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -297,6 +314,7 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
                   Leave a Review
                 </button>
               )}
+              {noGas && <span className="why">Needs {config.nativeSymbol} gas on this Customer key</span>}
             </div>
           )}
 
@@ -319,7 +337,7 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
                   ? 'Sealed to the Provider and your key. The Provider gets the delivery time again; each Job has one Revision.'
                   : 'Sealed to the Provider and your key. The Committee rules once the Provider responds or the response window passes.'}
               </span>
-              <div className="row" style={{ gap: 8 }}>
+              <div className="blocked">
                 <button
                   className="btn coral"
                   disabled={!!task || noGas || !text.trim()}
@@ -334,6 +352,7 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
                 <button className="btn ghost" disabled={!!task} onClick={() => setForm(null)}>
                   Cancel
                 </button>
+                {noGas ? <span className="why">Needs {config.nativeSymbol} gas on this Customer key</span> : !text.trim() && <span className="why">Needs {form === 'revise' ? 'what should change' : 'your statement'}</span>}
               </div>
             </>
           )}
@@ -357,7 +376,7 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
               <span className="faint" style={{ fontSize: 13 }}>
                 Your Review is public on {job.status === 'Ruled' ? 'the Ruling' : 'the release'}, with the Job id and no Customer name. {noteBytes}/{MAX_NOTE_BYTES} bytes.
               </span>
-              <div className="row" style={{ gap: 8 }}>
+              <div className="blocked">
                 <button
                   className="btn coral"
                   disabled={!!task || noGas || noteBytes > MAX_NOTE_BYTES}
@@ -368,6 +387,7 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
                 <button className="btn ghost" disabled={!!task} onClick={() => setForm(null)}>
                   Cancel
                 </button>
+                {noGas ? <span className="why">Needs {config.nativeSymbol} gas on this Customer key</span> : noteBytes > MAX_NOTE_BYTES && <span className="why">Note is over {MAX_NOTE_BYTES} bytes</span>}
               </div>
             </>
           )}

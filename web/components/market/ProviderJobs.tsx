@@ -2,9 +2,12 @@
 // A Provider's Job inbox: each Job its Member names carry, with its on-chain
 // terms checked against the Provider's Services, its sealed documents opened,
 // and the actions the Escrow allows: accept or decline, deliver, respond.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddressLink, TxLink } from '@/components/console/Links';
 import { useToken } from '@/components/console/format';
+import { sectionHref } from '@/components/console/sections';
 import { useMist } from '@/lib/client/MistProvider';
 import { documentStore, humanProvider, humanSigner } from '@/lib/client/provider';
 import type { ServiceView } from '@/lib/shared/market';
@@ -18,7 +21,8 @@ export function ProviderJobs({ members, services, refreshKey, onSettled }: { mem
   const { api, task, memberName } = useMist();
   const [jobs, setJobs] = useState<JobView[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  // `?pjob=<Job id>` opens that Job on arrival.
+  const [open, setOpen] = useState<string | null>(useSearchParams().get('pjob'));
 
   const load = useCallback(async () => {
     try {
@@ -51,7 +55,12 @@ export function ProviderJobs({ members, services, refreshKey, onSettled }: { mem
       {jobs === null ? (
         <div className="empty">Loading Jobs…</div>
       ) : jobs.length === 0 ? (
-        <div className="empty">No Jobs yet. They show up here when a Customer hires one of your Services.</div>
+        <div className="empty">
+          No Jobs yet.
+          <Link className="btn sm coral" href={sectionHref('offer', { new: '1' })}>
+            List a Service
+          </Link>
+        </div>
       ) : (
         <table className="log">
           <tbody>
@@ -80,7 +89,7 @@ export function ProviderJobs({ members, services, refreshKey, onSettled }: { mem
           </tbody>
         </table>
       )}
-      {open && <JobDetail key={open} id={open} human={jobs?.find((j) => j.id === open)?.providerName === memberName && !!memberName} services={services} onChange={async () => (await load(), onSettled())} />}
+      {open && jobs && <JobDetail key={open} id={open} human={jobs?.find((j) => j.id === open)?.providerName === memberName && !!memberName} services={services} onChange={async () => (await load(), onSettled())} />}
     </div>
   );
 }
@@ -150,6 +159,11 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
     }
   };
 
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (data) box.current?.scrollIntoView({ block: 'nearest' });
+  }, [data]);
+
   if (loadError) return <div className="notice error">{loadError}</div>;
   if (!data) return <div className="empty">Opening Job #{id}…</div>;
   const { job, terms, actions, documents } = data;
@@ -157,7 +171,7 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
   const sealed = job.status === 'Accepted' && job.revised ? 'Revision' : 'Delivery';
 
   return (
-    <div className="fee" aria-label={`Job #${id} detail`}>
+    <div className="fee" aria-label={`Job #${id} detail`} ref={box}>
       <div className="stack-sm" style={{ padding: 12 }}>
         <div className="fee-row">
           <span>Job #{job.id}</span>
@@ -230,13 +244,14 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
                 <input type="checkbox" checked={takeTerms} onChange={(e) => setTakeTerms(e.target.checked)} /> I take these terms as they are
               </label>
             )}
-            <div className="row">
+            <div className="blocked">
               <button className="btn sm coral" disabled={!!task || (!terms.ok && !takeTerms)} onClick={() => act('Accepting', 'accept', { acceptTerms: takeTerms })}>
                 {terms.ok ? 'Accept' : 'Accept anyway'}
               </button>
               <button className="btn sm ghost" disabled={!!task} onClick={() => act('Declining', 'decline')}>
                 Decline
               </button>
+              {!terms.ok && !takeTerms && <span className="why">Needs you to take these terms</span>}
             </div>
           </div>
         )}
@@ -257,13 +272,16 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
             <span className="faint" style={{ fontSize: 13 }}>
               Sealed to the Customer&apos;s inbox and yours, stored, then its hash goes on chain by {when((can('deliver') ?? can('respond'))!.until)}.
             </span>
-            <button
-              className="btn sm coral"
-              disabled={!!task || !text.trim()}
-              onClick={() => (can('deliver') ? act('Delivering', 'deliver', { body: text }) : act('Responding to', 'respond', { body: text }))}
-            >
-              {can('deliver') ? 'Seal and deliver' : 'Seal and respond'}
-            </button>
+            <div className="blocked">
+              <button
+                className="btn sm coral"
+                disabled={!!task || !text.trim()}
+                onClick={() => (can('deliver') ? act('Delivering', 'deliver', { body: text }) : act('Responding to', 'respond', { body: text }))}
+              >
+                {can('deliver') ? 'Seal and deliver' : 'Seal and respond'}
+              </button>
+              {!text.trim() && <span className="why">Needs {can('deliver') ? `your ${sealed}` : 'your response'}</span>}
+            </div>
           </div>
         )}
 

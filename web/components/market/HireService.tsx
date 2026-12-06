@@ -62,7 +62,14 @@ export function HireService() {
         {services === null ? (
           <div className="empty">Loading Services…</div>
         ) : services.length === 0 ? (
-          <div className="empty">No Services match.</div>
+          <div className="empty">
+            No Services match.
+            {q && (
+              <button className="btn coral" onClick={() => setQ('')}>
+                Clear search
+              </button>
+            )}
+          </div>
         ) : (
           <table className="log">
             <tbody>
@@ -234,15 +241,15 @@ function HireModal({ service, onClose }: { service: ServiceView; onClose: () => 
                 </div>
               )}
               {prepError && <div className="notice error">{prepError}</div>}
-              {short && (
-                <div className="notice">
-                  Your Treasury holds {t.format(shielded)} {t.symbol}: not enough for the price and the relay fee.
-                </div>
-              )}
               {error && !task && key && <div className="notice error">{error}</div>}
               <button className="btn coral block" disabled={!!task || !ready} onClick={go}>
                 Prove and hire for {t.format(service.price)} {t.symbol}
               </button>
+              {!task && !ready && !prepError && (
+                <span className="why">
+                  {!brief.trim() ? 'Needs a brief' : short ? `Needs ${t.format(fromTreasury)} ${t.symbol} shielded with the relay fee, holds ${t.format(shielded)}` : 'Reading the Customer key and Provider'}
+                </span>
+              )}
             </>
           )}
         </div>
