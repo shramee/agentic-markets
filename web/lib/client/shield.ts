@@ -8,6 +8,7 @@ import { createWalletClient, erc20Abi, http, parseAbi, type Address, type Hex, t
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { CORE_ABI, type ChainAdapter } from '@mistcash/sdk';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
+import { sendAfterPrevious } from './chain';
 import { nextCustomerKey } from './hire';
 import type { MistTreasuryService } from './treasury';
 
@@ -47,25 +48,6 @@ export async function spentKeysHolding(keyOf: (index: number) => Hex, pub: Publi
     }),
   );
   return held.filter((k): k is HeldKey => k !== null);
-}
-
-/**
- * Sends a transaction that builds on the one before it (a deposit after its
- * approve). Hashio can answer the gas estimate from a node that has not yet
- * seen the previous receipt's state, so the estimate reverts and nothing is
- * sent: that is retried a few times, a few seconds apart. Any other error, or
- * a revert that persists, is thrown.
- */
-export async function sendAfterPrevious(send: () => Promise<Hex>, opts: { tries?: number; delayMs?: number } = {}): Promise<Hex> {
-  const { tries = 5, delayMs = 3_000 } = opts;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await send();
-    } catch (e) {
-      if (attempt >= tries || !/revert/i.test((e as Error).message ?? '')) throw e;
-      await new Promise((r) => setTimeout(r, delayMs));
-    }
-  }
 }
 
 /** A ChainAdapter whose writes are the key's own transactions, signed locally and paid from its balance. */

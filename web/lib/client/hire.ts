@@ -8,6 +8,7 @@ import { bytesToHex, createWalletClient, erc20Abi, http, isAddressEqual, zeroAdd
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
 import { FUNDED_NONCE, fundingNeeded } from '@/lib/shared/customer-key';
+import { sendAfterPrevious } from './chain';
 import { escrowAbi, fundedJob, jobTerms, registryAbi, type FundedJob } from '@/lib/shared/market-escrow';
 import { sealDocument, storeMessage, storeRequest, type Party } from '@/lib/shared/market-documents';
 import type { ServiceView } from '@/lib/shared/market';
@@ -131,13 +132,15 @@ export async function hire(opts: {
   let approveTx: Hex | null = null;
   const allowance = await pub.readContract({ address: config.book.token, abi: erc20Abi, functionName: 'allowance', args: [customer, market.escrow] });
   if (allowance < terms.price) {
-    const approved = await mined(wallet.writeContract({ address: config.book.token, abi: erc20Abi, functionName: 'approve', args: [market.escrow, terms.price] }));
+    const approved = await mined(sendAfterPrevious(() => wallet.writeContract({ address: config.book.token, abi: erc20Abi, functionName: 'approve', args: [market.escrow, terms.price] })));
     approveTx = approved.transactionHash;
   }
 
   step(HIRE_STAGES.fund);
   const funded = await mined(
-    wallet.writeContract({ address: market.escrow, abi: escrowAbi, functionName: 'fund', args: [terms.providerName, terms.price, terms.deliveryTime, sealed.hash] }),
+    sendAfterPrevious(() =>
+      wallet.writeContract({ address: market.escrow, abi: escrowAbi, functionName: 'fund', args: [terms.providerName, terms.price, terms.deliveryTime, sealed.hash] }),
+    ),
   );
   const job = fundedJob(market.escrow, funded.logs);
   if (!job) throw new Error(`The Job was funded, but its JobFunded event was not found: ${funded.transactionHash}`);

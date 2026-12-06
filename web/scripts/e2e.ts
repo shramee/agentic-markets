@@ -21,6 +21,7 @@ import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 
 import { CORE_ABI, MistClient, ownerOf, rand, type AddressBook, type ChainAdapter, type Note, type SentTx, type StorageAdapter } from '@mistcash/sdk';
 import { loadProver } from '@mistcash/sdk/prover';
 import { memberKey } from '@/lib/client/identity';
+import { sendAfterPrevious } from '@/lib/client/chain';
 import { loadWallet, saveWallet } from '@/lib/client/storage';
 import { MistTreasuryService } from '@/lib/client/treasury';
 import type { RelayQuote } from '@/lib/shared/relay';
@@ -51,7 +52,7 @@ const prover = await loadProver();
 
 async function send(account: PrivateKeyAccount, tx: { to: Hex; data: Hex; value?: bigint }): Promise<SentTx> {
   const wallet = createWalletClient({ chain, transport: http(env.HEDERA_RPC_URL), account });
-  const hash = await wallet.sendTransaction(tx);
+  const hash = await sendAfterPrevious(() => wallet.sendTransaction(tx));
   const r = await pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
   if (r.status !== 'success') throw new Error(`reverted: ${hash}`);
   return { hash, receipt: { transactionHash: hash, gasUsed: r.gasUsed, status: r.status, logs: r.logs } };
