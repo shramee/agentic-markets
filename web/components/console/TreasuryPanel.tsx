@@ -80,7 +80,7 @@ export function TreasuryPanel() {
           >
             Shield into MIST
           </button>
-          {units > publicUsdc && <span className="why">Wallet holds {t.format(publicUsdc)} {t.symbol}</span>}
+          {units <= 0n ? <span className="why">Needs an amount</span> : units > publicUsdc && <span className="why">Wallet holds {t.format(publicUsdc)} {t.symbol}</span>}
         </div>
 
         <Withdraw />
