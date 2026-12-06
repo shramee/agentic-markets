@@ -8,7 +8,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddressLink, TxLink } from '@/components/console/Links';
 import { useToken } from '@/components/console/format';
 import { sectionHref } from '@/components/console/sections';
+import { useAgents } from '@/components/console/useAgents';
 import { useMist } from '@/lib/client/MistProvider';
+import { gasLow } from '@/lib/client/overview';
 import { documentStore, humanProvider, humanSigner } from '@/lib/client/provider';
 import type { ServiceView } from '@/lib/shared/market';
 import type { JobView } from '@/lib/shared/market-jobs';
@@ -159,6 +161,18 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
     }
   };
 
+  // An agent wallet signs its own Job steps and pays their gas from its HBAR: with too little, the steps wait for a top-up.
+  const { agents } = useAgents();
+  const wallet = human ? undefined : agents?.find((a) => a.ensSubname === data?.job.providerName);
+  const noGas = !!wallet && gasLow(wallet, config.agentGas);
+  const topUp = wallet && noGas && (
+    <>
+      <span className="why">Needs {config.nativeSymbol} gas</span>
+      <Link className="btn sm" href={sectionHref('wallets', { topup: wallet.id })}>
+        Top up gas for {wallet.ensSubname}
+      </Link>
+    </>
+  );
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (data) box.current?.scrollIntoView({ block: 'nearest' });
@@ -245,13 +259,13 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
               </label>
             )}
             <div className="blocked">
-              <button className="btn sm coral" disabled={!!task || (!terms.ok && !takeTerms)} onClick={() => act('Accepting', 'accept', { acceptTerms: takeTerms })}>
+              <button className="btn sm coral" disabled={!!task || noGas || (!terms.ok && !takeTerms)} onClick={() => act('Accepting', 'accept', { acceptTerms: takeTerms })}>
                 {terms.ok ? 'Accept' : 'Accept anyway'}
               </button>
-              <button className="btn sm ghost" disabled={!!task} onClick={() => act('Declining', 'decline')}>
+              <button className="btn sm ghost" disabled={!!task || noGas} onClick={() => act('Declining', 'decline')}>
                 Decline
               </button>
-              {!terms.ok && !takeTerms && <span className="why">Needs you to take these terms</span>}
+              {topUp ?? (!terms.ok && !takeTerms && <span className="why">Needs you to take these terms</span>)}
             </div>
           </div>
         )}
@@ -275,12 +289,12 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
             <div className="blocked">
               <button
                 className="btn sm coral"
-                disabled={!!task || !text.trim()}
+                disabled={!!task || noGas || !text.trim()}
                 onClick={() => (can('deliver') ? act('Delivering', 'deliver', { body: text }) : act('Responding to', 'respond', { body: text }))}
               >
                 {can('deliver') ? 'Seal and deliver' : 'Seal and respond'}
               </button>
-              {!text.trim() && <span className="why">Needs {can('deliver') ? `your ${sealed}` : 'your response'}</span>}
+              {topUp ?? (!text.trim() && <span className="why">Needs {can('deliver') ? `your ${sealed}` : 'your response'}</span>)}
             </div>
           </div>
         )}
@@ -290,7 +304,6 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
             {sent.label} done. <TxLink hash={sent.txHash} />
           </div>
         )}
-        {error && !task && <div className="notice error">{error}</div>}
       </div>
     </div>
   );

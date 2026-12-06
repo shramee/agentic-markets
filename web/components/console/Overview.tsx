@@ -17,7 +17,6 @@ import {
   providerTodo,
   refundsHeld,
   singleFlight,
-  type OverviewAgent,
   type ProviderFigures,
   type ProviderTodo,
 } from '@/lib/client/overview';
@@ -25,6 +24,7 @@ import type { ReputationView } from '@/lib/shared/market-jobs';
 import { useToken } from './format';
 import { sectionHref, type SectionId } from './sections';
 import { TreasuryPanel } from './TreasuryPanel';
+import { useAgents } from './useAgents';
 
 const REFRESH_MS = 15_000;
 /** The Customer and Provider reads scan the chain and the Job index, so they run less often. */
@@ -97,7 +97,7 @@ export function Overview() {
   const { config, api, publicClient, customerKey, keyStore } = useMist();
   const market = !!config.market;
 
-  const agents = usePolled(useCallback(async () => (await api<{ agents: OverviewAgent[] }>('/api/agents')).agents, [api]));
+  const { agents, loadError: agentsError } = useAgents();
   const keys = usePolled(useCallback(async () => (await api<{ keys: unknown[] }>('/api/keys')).keys.length, [api]));
   const customer = usePolled<CustomerData | null>(useCallback(async () => (market ? customerJobs(config, publicClient, customerKey, api, keyStore) : null), [market, config, publicClient, customerKey, keyStore, api]), SLOW_REFRESH_MS);
   const provider = usePolled<MemberStats[]>(
@@ -118,7 +118,7 @@ export function Overview() {
     SLOW_REFRESH_MS,
   );
 
-  const totals = agents.data && agentTotals(agents.data, t.decimals);
+  const totals = agents && agentTotals(agents, t.decimals);
   const summary = customer.data && customerSummary(customer.data.jobs.map((j) => j.job), customer.data.now);
   const refunds = customer.data && refundsHeld(customer.data.jobs);
 
@@ -135,7 +135,7 @@ export function Overview() {
   for (const m of provider.data ?? []) {
     for (const j of m.todo) needs.push({ key: `${j.action}-${m.name}-${j.id}`, href: sectionHref('activity', { pjob: j.id }), text: `${providerText[j.action]} Job #${j.id} as ${m.name}` });
   }
-  for (const a of agents.data ?? []) {
+  for (const a of agents ?? []) {
     if (gasLow(a, config.agentGas)) needs.push({ key: `gas-${a.id}`, href: sectionHref('wallets', { topup: a.id }), text: `Top up gas for ${a.ensSubname ?? a.name}` });
   }
 
@@ -235,8 +235,8 @@ export function Overview() {
         )}
 
         <Card section="wallets" params={totals?.count === 0 ? { create: '1' } : undefined} title="Agent wallets">
-          <Problem error={agents.error} />
-          {!totals || !agents.data ? (
+          <Problem error={agentsError} />
+          {!totals || !agents ? (
             <Empty>Loading agent wallets…</Empty>
           ) : totals.count === 0 ? (
             <Empty>
@@ -253,7 +253,7 @@ export function Overview() {
               </div>
               <table className="log">
                 <tbody>
-                  {agents.data.map((a) => (
+                  {agents.map((a) => (
                     <tr key={a.id}>
                       <td>{a.ensSubname ?? a.name}</td>
                       <td>

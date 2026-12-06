@@ -215,7 +215,7 @@ export const AgentService = {
     if (amount === 0n) throw new Error('The shielded inbox is empty.');
     const { native } = await balances(account.address);
     if (!(await client.isMember(e.book.reserve, ME)) && native === 0n) {
-      throw new Error(`The agent wallet signs its own reserve join and holds no ${e.nativeSymbol}: top it up from its card first.`);
+      throw new Error(`The agent wallet signs its own reserve join and holds no ${e.nativeSymbol}.`);
     }
     await ensureMember();
     const gas = native < parseEther(e.relay.agentGas) / 2n ? e.relay.agentGas : '0';

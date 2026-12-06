@@ -71,8 +71,8 @@ Each task is one small PR, stacked on the task it depends on. Marketplace code l
 | M15 | #19 | Customer hire flow: one-time key, relayed funding, Job funding | M6, M13 | opus-high |
 | M16 | #20 | Shield refunds back into the Treasury | M15 | sonnet-high |
 | M17 | #21 | `/market` browse and Provider pages | M11, M14 | sonnet-high |
-| M18 | #22 | Console: Provider panel | M12, M13, M14 | sonnet-high |
-| M19 | #23 | Console: Customer Jobs panel | M15 | sonnet-high |
+| M18 | #22 | Dashboard: Provider panel | M12, M13, M14 | sonnet-high |
+| M19 | #23 | Dashboard: Customer Jobs panel | M15 | sonnet-high |
 | M20 | #24 | Committee page | M13, M14 | sonnet-high |
 | M21 | #25 | MCP Provider tools | M12, M13, M14 | sonnet-high |
 | M22 | #26 | MCP Customer tools | M13, M14 | sonnet-high |

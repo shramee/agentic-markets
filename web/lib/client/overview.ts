@@ -124,7 +124,7 @@ export function recentPayments<L extends { id: number; created_at: string }>(age
     .slice(0, limit);
 }
 
-/** Agents whose gas is under half of what a fresh Agent gets (the rule the Agents section's funding default uses). */
+/** Agent wallets whose gas is under half of what a fresh agent wallet gets (the rule the Agent wallets section's funding default uses). */
 export const gasLow = (agent: Pick<AgentFigures, 'balanceNative'>, agentGas: string) => Number(agent.balanceNative) < Number(agentGas) / 2;
 export const lowGas = (agents: Pick<AgentFigures, 'balanceNative'>[], agentGas: string) => agents.filter((a) => gasLow(a, agentGas)).length;
 
