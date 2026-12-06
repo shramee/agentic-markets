@@ -17,7 +17,7 @@ export interface PublicConfig {
   /** Native gas bought for an agent when it is funded, in display units. */
   agentGas: string;
   /** The marketplace contracts on this chain, or null when they are not deployed. */
-  market: { registry: Hex; escrow: Hex } | null;
+  market: { registry: Hex; escrow: Hex; committee: { account: string; address: Hex } | null } | null;
   /** Native gas bought for a one-time Customer key when it is funded, in display units. */
   customerGas: string;
   /** Where the MCP server runs from, and the API it calls. */

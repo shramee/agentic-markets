@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { bytesToHex, encodeAbiParameters, keccak256, stringToHex, toHex, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts';
-import { checkReveal, documentHash, openDocument, sealDocument, validateOpening, type DocumentOpening } from './market-documents';
+import { AUTHOR, checkReveal, documentHash, openDocument, sealDocument, validateOpening, type DocumentOpening } from './market-documents';
 import { inboxKeys, type Envelope } from './receive';
 
 const customerKey = generatePrivateKey();
@@ -26,17 +26,6 @@ describe('documentHash', () => {
       encodeAbiParameters(
         [{ type: 'bytes32' }, { type: 'uint8' }, { type: 'uint256' }, { type: 'address' }, { type: 'address' }, { type: 'bytes32' }, { type: 'bytes32' }],
         [keccak256(stringToHex('mist.market.document.v1')), 2, 7n, customer, provider, toHex(1n, { size: 32 }), keccak256(stringToHex('hello'))],
-      ),
-    );
-    expect(documentHash(o)).toBe(expected);
-  });
-
-  it('gives each kind its own number, the Dispute statement being 4', () => {
-    const o: DocumentOpening = { v: 1, kind: 'dispute', jobId: '7', customer, provider, salt: toHex(1n, { size: 32 }), body: 'It never ran.' };
-    const expected = keccak256(
-      encodeAbiParameters(
-        [{ type: 'bytes32' }, { type: 'uint8' }, { type: 'uint256' }, { type: 'address' }, { type: 'address' }, { type: 'bytes32' }, { type: 'bytes32' }],
-        [keccak256(stringToHex('mist.market.document.v1')), 4, 7n, customer, provider, toHex(1n, { size: 32 }), keccak256(stringToHex('It never ran.'))],
       ),
     );
     expect(documentHash(o)).toBe(expected);
@@ -170,15 +159,39 @@ describe('checkReveal', () => {
   });
 });
 
+describe('Dispute statement', () => {
+  it('is the Customer\'s document, committed as kind 4, and opens against the Escrow\'s disputeHash', async () => {
+    expect(AUTHOR.dispute).toBe('customer');
+    const sealed = await sealDocument({ kind: 'dispute', jobId: 7n, customer, provider, body: 'The summary omits section 3.', inboxes });
+    const expected = keccak256(
+      encodeAbiParameters(
+        [{ type: 'bytes32' }, { type: 'uint8' }, { type: 'uint256' }, { type: 'address' }, { type: 'address' }, { type: 'bytes32' }, { type: 'bytes32' }],
+        [keccak256(stringToHex('mist.market.document.v1')), 4, 7n, customer, provider, sealed.opening.salt, keccak256(stringToHex(sealed.opening.body))],
+      ),
+    );
+    expect(sealed.hash).toBe(expected);
+    const opened = await openDocument(customerInbox.secretKey, sealed.envelopes.customer, 'dispute', sealed.hash);
+    expect(opened?.body).toBe('The summary omits section 3.');
+    expect(await openDocument(customerInbox.secretKey, sealed.envelopes.customer, 'response', sealed.hash)).toBeNull();
+    expect(checkReveal(sealed.opening, { jobId: 7n, customer, provider }, 'dispute', sealed.hash)).toBe(true);
+  });
+});
+
 describe('validateOpening', () => {
   it('checksums addresses and rejects bad fields', async () => {
     const { opening } = await delivery();
     const lower = { ...opening, customer: opening.customer.toLowerCase() };
     const r = validateOpening(lower);
     expect('opening' in r && r.opening.customer).toBe(customer);
-    for (const bad of [{ v: 2 }, { kind: 'complaint' }, { jobId: '07' }, { jobId: '-1' }, { customer: '0x12' }, { salt: '0x12' }, { body: 3 }]) {
+    for (const bad of [{ v: 2 }, { kind: 'bogus' }, { jobId: '07' }, { jobId: '-1' }, { customer: '0x12' }, { salt: '0x12' }, { body: 3 }]) {
       expect('error' in validateOpening({ ...opening, ...bad })).toBe(true);
     }
     expect('error' in validateOpening(null)).toBe(true);
+  });
+
+  it('rejects text with a lone surrogate, which would hash like U+FFFD, and accepts a surrogate pair', async () => {
+    const { opening } = await delivery();
+    for (const body of ['a\uD800b', '\uDC00', 'trailing \uD83D']) expect('error' in validateOpening({ ...opening, body })).toBe(true);
+    expect('opening' in validateOpening({ ...opening, body: 'party 🎉 ok' })).toBe(true);
   });
 });

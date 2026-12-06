@@ -2,7 +2,8 @@
 // MCP server for MIST-funded agents. One API key serves every agent its owner
 // runs: each call carries this host's device name and agent path, and the
 // funded-agents API picks (or creates) the agent for them. Every payment is
-// checked against that agent's spend caps before its key signs.
+// checked against that agent's spend caps before its key signs, including
+// the price of a Service it hires.
 //
 //   MIST_AGENT_API_URL  the funded-agents app, e.g. http://localhost:3000
 //   MIST_AGENT_API_KEY  an API key from the console's MCP access panel
@@ -13,6 +14,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { ApiError, api } from './api.js';
 import { hostIdentity, identityHeaders, type HostIdentity } from './identity.js';
+import { registerCustomerTools } from './market.js';
 import { payX402 } from './x402.js';
 
 const url = process.env.MIST_AGENT_API_URL;
@@ -94,6 +96,9 @@ server.registerTool(
   },
   ({ toAddress, amountUsdc }) => run(() => call('POST', '/api/mcp/sign-and-send', { type: 'transfer', to: toAddress, amountUsdc })),
 );
+
+// Hire Services from the marketplace, and act on the Jobs this agent funded.
+registerCustomerTools(server, call, run);
 
 // .eth tools need the server's ENS; offered when it has it (or cannot be asked).
 if (info?.ens !== false) {

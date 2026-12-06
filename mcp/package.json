@@ -2,7 +2,7 @@
   "name": "@mistcash/agent-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "MCP server for a MIST-funded agent: wallet, x402 payments and private .eth payments under spend caps.",
+  "description": "MCP server for a MIST-funded agent: wallet, x402 payments, private .eth payments and marketplace hiring under spend caps.",
   "type": "module",
   "bin": {
     "mist-agent-mcp": "dist/index.js"

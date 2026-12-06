@@ -1,5 +1,5 @@
-// Job documents: briefs, Revision notes, Deliveries, Dispute statements and
-// Dispute responses.
+// Job documents: briefs, Revision notes, Deliveries, Dispute responses and
+// Dispute statements.
 // Each is sealed to both parties' X-Wing inbox keys with the private
 // pay-to-.eth envelope, stored in the app, and committed to on chain by its
 // document hash. A party who opens a document checks it against that hash;
@@ -88,6 +88,8 @@ export function validateOpening(x: unknown): { opening: DocumentOpening } | { er
   if ('error' in h) return h;
   if (typeof o.salt !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(o.salt)) return { error: 'salt is 32 bytes of hex.' };
   if (typeof o.body !== 'string' || !o.body.trim()) return { error: 'body is required.' };
+  // A lone surrogate encodes as U+FFFD, so different bodies would hash alike.
+  if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(o.body)) return { error: 'body is not well-formed text.' };
   if (bodyBytes(o.body) > MAX_BODY_BYTES) return { error: `body is at most ${MAX_BODY_BYTES} bytes.` };
   return { opening: { v: 1, ...h.header, salt: o.salt.toLowerCase() as Hex, body: o.body } };
 }
