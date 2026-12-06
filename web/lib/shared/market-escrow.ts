@@ -25,6 +25,7 @@ export const escrowAbi = parseAbi([
   'event DisputeResponded(uint256 indexed jobId, bytes32 responseHash)',
   'event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason)',
   'event JobReviewed(uint256 indexed jobId, bytes32 indexed providerName, uint8 score, string note)',
+  'function rule(uint256 jobId, uint16 customerBps, string reason)',
   'function reputationOf(bytes32 providerName) view returns ((uint64 jobsCompleted, uint64 reviewCount, uint64 scoreSum, uint64 disputesLost))',
   'function acceptWindow() view returns (uint64)',
   'function inspectionWindow() view returns (uint64)',
