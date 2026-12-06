@@ -1,35 +1,17 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import { isAddress, type Hex } from 'viem';
 import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
 import { gasLow } from '@/lib/client/overview';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
-import { LogRow, type TxLog } from './AgentLog';
+import { LogRow } from './AgentLog';
 import { AddressLink, TxLink } from './Links';
 import { useToken } from './format';
 import { RelayFee, useRelayQuote } from './RelayFee';
-
-export interface Agent {
-  id: string;
-  name: string;
-  ensSubname: string | null;
-  device: string | null;
-  path: string | null;
-  address: Hex;
-  maxPerTx: number;
-  dailyLimit: number;
-  spentToday: number;
-  remainingDailyLimit: number;
-  balanceUsdc: string;
-  balanceNative: string;
-  shieldedUsdc: string;
-  logs: TxLog[];
-}
-
-
+import { useAgents, type Agent } from './useAgents';
 
 /** The button that opens the Create agent wallet dialog. `?create=1` opens it on arrival, and closing it drops that parameter. */
 export function CreateAgentWallet({ className = 'btn sm coral', label = '+ Create agent wallet', autoOpen = false, onClose }: { className?: string; label?: string; autoOpen?: boolean; onClose?: () => void }) {
@@ -54,31 +36,8 @@ export function CreateAgentWallet({ className = 'btn sm coral', label = '+ Creat
 }
 
 export function AgentFleet() {
-  const { api, consoleKey, task } = useMist();
   const params = useSearchParams();
-  const [agents, setAgents] = useState<Agent[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const { agents } = await api<{ agents: Agent[] }>('/api/agents');
-      setAgents(agents);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    if (consoleKey) void load();
-  }, [consoleKey, load]);
-
-  // Agent wallets spend on their own (MCP), so keep balances fresh while idle.
-  useEffect(() => {
-    if (task) return;
-    const t = setInterval(() => void load(), 15_000);
-    return () => clearInterval(t);
-  }, [load, task]);
+  const { agents, loadError, load } = useAgents();
 
   return (
     <section className="panel fleet">

@@ -23,7 +23,7 @@ The author gave Claude the plan in the next section and this instruction:
 - **USDC with 6 decimals.** MIST note amounts are `uint64`, so an 18-decimal token caps a note at about 18 tokens. Six decimals lift that cap well past any agent wallet budget.
 - **Relayed spends.** Spends and joins carry their own authorization, so the relayer submits them. This keeps the treasury owner's address out of the funding transaction, which is the point of the product.
 - **Private pay-to-.eth.** `mist.receive` holds a MIST note owner and an X-Wing inbox key. The payer creates a note for that owner and seals its opening to the inbox. Agent wallets have MIST identities derived from their keys, and the dashboard can sweep their inbox. Humans claim a Member name that resolves to a Member key derived from their MIST secret.
-- **Console auth.** The browser derives a console key from the MIST secret, and the server stores its hash. Agent wallets are tied to an identity, not to a wallet address.
+- **Dashboard auth.** The browser derives a dashboard key from the MIST secret, and the server stores its hash. Agent wallets are tied to an identity, not to a wallet address.
 - **x402 settlement.** The agent wallet settles with a USDC transfer, and `X-PAYMENT` names the transaction. The demo API checks it on chain and accepts each payment once.
 - **Dev wallet.** wagmi's mock connector on anvil account #2. Anvil signs for its unlocked accounts deterministically, so the MIST identity is stable across sessions.
 
