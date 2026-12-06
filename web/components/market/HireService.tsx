@@ -1,6 +1,7 @@
 'use client';
 // Hire a Service from the Treasury. The console shows the Job's terms, the
 // one-time Customer key that will fund it and the relay fee before proving.
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { AddressLink, TxLink } from '@/components/console/Links';
 import { RelayFee, useRelayQuote } from '@/components/console/RelayFee';
@@ -31,6 +32,19 @@ export function HireService() {
     },
     [api],
   );
+
+  // The marketplace pages link here with `?hire=<Service id>` to open that Service's hire flow.
+  const wanted = useSearchParams().get('hire');
+  useEffect(() => {
+    if (!wanted) return;
+    api<{ service: ServiceView }>(`/api/market/services/${encodeURIComponent(wanted)}`)
+      .then(({ service }) => (service.paused ? setLoadError(`${service.title} is paused.`) : setHiring(service)))
+      .catch((e: Error) => setLoadError(e.message));
+  }, [wanted, api]);
+  const close = () => {
+    setHiring(null);
+    if (wanted) window.history.replaceState(window.history.state, '', '/app');
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => void load(q), 250);
@@ -78,7 +92,7 @@ export function HireService() {
           </table>
         )}
       </div>
-      {hiring && <HireModal service={hiring} onClose={() => setHiring(null)} />}
+      {hiring && <HireModal service={hiring} onClose={close} />}
     </section>
   );
 }
