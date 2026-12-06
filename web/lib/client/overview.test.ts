@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobView } from '@/lib/shared/market-jobs';
-import { agentTotals, customerSummary, lowGas, providerFigures, providerJobs, recentPayments, refundsHeld, singleFlight } from './overview';
+import { agentTotals, customerSummary, customerTodo, providerTodo, lowGas, providerFigures, providerJobs, recentPayments, refundsHeld, singleFlight } from './overview';
 
 const HASH = `0x${'11'.repeat(32)}` as const;
 const ADDR = `0x${'22'.repeat(20)}` as const;
@@ -80,6 +80,43 @@ describe('customerSummary', () => {
     expect(s.inspect).toBe(1);
     expect(s.review).toBe(1);
     expect(s.reclaim).toBe(1);
+  });
+});
+
+describe('customerTodo', () => {
+  const now = 1000;
+  it('names each Job waiting on the Customer: Deliveries, then Reviews, then reclaims', () => {
+    const jobs = [
+      job({ id: '1', status: 'Released', reviewBy: now, review: null }),
+      job({ id: '2', status: 'Delivered', inspectBy: now }),
+      job({ id: '3', status: 'Funded', acceptBy: now - 1 }),
+      job({ id: '4', status: 'Delivered', inspectBy: now }),
+      job({ id: '5', status: 'Released', reviewBy: now, review: { score: 5, note: '', reviewedAt: 1, txHash: HASH } }),
+    ];
+    expect(customerTodo(jobs, now)).toEqual([
+      { id: '2', action: 'accept' },
+      { id: '4', action: 'accept' },
+      { id: '1', action: 'review' },
+      { id: '3', action: 'reclaim' },
+    ]);
+  });
+});
+
+describe('providerTodo', () => {
+  const now = 1000;
+  it('names each Job waiting on the Provider: Disputes, then Jobs to accept, then Jobs to deliver', () => {
+    const jobs = [
+      job({ id: '1', status: 'Funded', acceptBy: now }),
+      job({ id: '2', status: 'Accepted', deliverBy: now }),
+      job({ id: '3', status: 'Disputed', respondBy: now, responseHash: null }),
+      job({ id: '4', status: 'Disputed', respondBy: now, responseHash: HASH }),
+      job({ id: '5', status: 'Funded', acceptBy: now - 1 }),
+    ];
+    expect(providerTodo(jobs, now)).toEqual([
+      { id: '3', action: 'respond' },
+      { id: '1', action: 'accept' },
+      { id: '2', action: 'deliver' },
+    ]);
   });
 });
 

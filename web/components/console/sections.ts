@@ -26,4 +26,5 @@ export function currentSection(config: Pick<PublicConfig, 'market'>, params: URL
   return sectionsFor(config).find((s) => s.id === id)?.id ?? 'overview';
 }
 
-export const sectionHref = (id: SectionId) => `/app?section=${id}`;
+/** The link to a section, optionally with the extra parameters that open one of its flows (`job`, `pjob`, `topup`, `create`, `claim`, `new`, `focus`). */
+export const sectionHref = (id: SectionId, params: Record<string, string> = {}) => `/app?${new URLSearchParams({ section: id, ...params })}`;

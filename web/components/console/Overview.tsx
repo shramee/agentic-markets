@@ -9,14 +9,17 @@ import { useMist } from '@/lib/client/MistProvider';
 import {
   agentTotals,
   customerSummary,
-  lowGas,
+  customerTodo,
+  gasLow,
   nativeText,
   providerFigures,
   providerJobs,
+  providerTodo,
   refundsHeld,
   singleFlight,
   type OverviewAgent,
   type ProviderFigures,
+  type ProviderTodo,
 } from '@/lib/client/overview';
 import type { ReputationView } from '@/lib/shared/market-jobs';
 import { useToken } from './format';
@@ -56,6 +59,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 interface MemberStats extends ProviderFigures {
   name: string;
+  todo: ProviderTodo[];
   reputation: ReputationView;
 }
 
@@ -71,9 +75,9 @@ function Figure({ label, value, unit, testId }: { label: string; value: ReactNod
   );
 }
 
-function Card({ section, title, children }: { section: SectionId; title: string; children: ReactNode }) {
+function Card({ section, params, title, children }: { section: SectionId; params?: Record<string, string>; title: string; children: ReactNode }) {
   return (
-    <Link href={sectionHref(section)} className="panel overview-card" aria-label={`${title} overview`}>
+    <Link href={sectionHref(section, params)} className="panel overview-card" aria-label={`${title} overview`}>
       <div className="panel-head">
         <h2>{title}</h2>
         <span className="go">Open →</span>
@@ -85,6 +89,8 @@ function Card({ section, title, children }: { section: SectionId; title: string;
 
 const Problem = ({ error }: { error: string | null }) => (error ? <div className="notice error">{error}</div> : null);
 const Empty = ({ children }: { children: ReactNode }) => <div className="empty">{children}</div>;
+/** The primary button of an empty card: the card around it is the link, so this only looks like a button. */
+const Cta = ({ children }: { children: ReactNode }) => <span className="btn sm coral">{children}</span>;
 
 export function Overview() {
   const t = useToken();
@@ -105,7 +111,7 @@ export function Overview() {
             api<{ reputation: ReputationView }>(`/api/market/providers/${encodeURIComponent(name)}?limit=1`),
             providerJobs(api, name),
           ]);
-          return { name, reputation, ...providerFigures(jobs, now) };
+          return { name, reputation, todo: providerTodo(jobs, now), ...providerFigures(jobs, now) };
         }),
       );
     }, [market, api, publicClient]),
@@ -116,21 +122,22 @@ export function Overview() {
   const summary = customer.data && customerSummary(customer.data.jobs.map((j) => j.job), customer.data.now);
   const refunds = customer.data && refundsHeld(customer.data.jobs);
 
-  // What needs the owner, most pressing first: Customer items, then Provider items for every Member name and agent wallet. Each links to the section that handles it.
-  const needs: { key: string; section: SectionId; text: string }[] = [];
-  if (summary) {
-    if (summary.inspect) needs.push({ key: 'inspect', section: 'activity', text: `${plural(summary.inspect, 'Delivery', 'Deliveries')} to inspect` });
-    if (summary.review) needs.push({ key: 'review', section: 'activity', text: `${plural(summary.review, 'Review', 'Reviews')} to leave` });
-    if (summary.reclaim) needs.push({ key: 'reclaim', section: 'activity', text: `${plural(summary.reclaim, 'Job', 'Jobs')} to reclaim` });
+  // What needs the owner, most pressing first: Customer items, then Provider items for every Member name and agent wallet, then wallets low on gas.
+  // Each item opens the Job or action it names.
+  const needs: { key: string; href: string; text: string }[] = [];
+  if (customer.data) {
+    const todo = customerTodo(customer.data.jobs.map((j) => j.job), customer.data.now);
+    const text = { accept: 'Inspect the Delivery on', review: 'Leave a Review on', reclaim: 'Reclaim' };
+    for (const j of todo) needs.push({ key: `${j.action}-${j.id}`, href: sectionHref('activity', { job: j.id }), text: `${text[j.action]} Job #${j.id}` });
   }
-  if (refunds?.keys) needs.push({ key: 'refunds', section: 'activity', text: `${t.format(refunds.usdc)} ${t.symbol} in refunds to shield` });
+  if (refunds?.keys) needs.push({ key: 'refunds', href: sectionHref('activity', { focus: 'refunds' }), text: `Shield ${t.format(refunds.usdc)} ${t.symbol} in refunds` });
+  const providerText = { respond: 'Answer the Dispute on', accept: 'Accept', deliver: 'Deliver' };
   for (const m of provider.data ?? []) {
-    if (m.toRespond) needs.push({ key: `respond-${m.name}`, section: 'activity', text: `${plural(m.toRespond, 'Dispute', 'Disputes')} to answer as ${m.name}` });
-    if (m.toAccept) needs.push({ key: `accept-${m.name}`, section: 'activity', text: `${plural(m.toAccept, 'Job', 'Jobs')} to accept as ${m.name}` });
-    if (m.toDeliver) needs.push({ key: `deliver-${m.name}`, section: 'activity', text: `${plural(m.toDeliver, 'Job', 'Jobs')} to deliver as ${m.name}` });
+    for (const j of m.todo) needs.push({ key: `${j.action}-${m.name}-${j.id}`, href: sectionHref('activity', { pjob: j.id }), text: `${providerText[j.action]} Job #${j.id} as ${m.name}` });
   }
-  const lowOnGas = agents.data ? lowGas(agents.data, config.agentGas) : 0;
-  if (lowOnGas) needs.push({ key: 'gas', section: 'wallets', text: `${plural(lowOnGas, 'agent wallet', 'agent wallets')} low on ${config.nativeSymbol} gas` });
+  for (const a of agents.data ?? []) {
+    if (gasLow(a, config.agentGas)) needs.push({ key: `gas-${a.id}`, href: sectionHref('wallets', { topup: a.id }), text: `Top up gas for ${a.ensSubname ?? a.name}` });
+  }
 
   return (
     <div className="console-section">
@@ -146,7 +153,7 @@ export function Overview() {
             <ul className="overview-needs" data-testid="overview-needs">
               {needs.map((n) => (
                 <li key={n.key}>
-                  <Link href={sectionHref(n.section)}>{n.text} →</Link>
+                  <Link href={n.href}>{n.text} →</Link>
                 </li>
               ))}
             </ul>
@@ -157,7 +164,9 @@ export function Overview() {
       <div className="overview">
         {market && (
           <Card section="hire" title="Hire a Service">
-            <div className="muted">Search the market's Services and hire one from your Treasury.</div>
+            <Empty>
+              <Cta>Browse Services</Cta>
+            </Empty>
           </Card>
         )}
 
@@ -167,7 +176,10 @@ export function Overview() {
             {!summary || !customer.data ? (
               <Empty>Reading your Jobs from the Escrow…</Empty>
             ) : customer.data.jobs.length === 0 ? (
-              <Empty>No Jobs yet. Hire a Service →</Empty>
+              <Empty>
+                No Jobs yet.
+                <Cta>Hire a Service</Cta>
+              </Empty>
             ) : (
               <>
                 <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="overview-job-statuses">
@@ -189,12 +201,15 @@ export function Overview() {
         )}
 
         {market && (
-          <Card section="offer" title="Offer services">
+          <Card section="offer" params={provider.data?.length === 0 ? { claim: '1' } : undefined} title="Offer services">
             <Problem error={provider.error} />
             {!provider.data ? (
               <Empty>Loading your Member names…</Empty>
             ) : provider.data.length === 0 ? (
-              <Empty>Not a Provider yet: claim a Member name or create an agent wallet, then list Services →</Empty>
+              <Empty>
+                Not a Provider yet.
+                <Cta>Claim a Member name</Cta>
+              </Empty>
             ) : (
               provider.data.map((m) => (
                 <div key={m.name} className="stack-sm overview-member" aria-label={`Provider ${m.name}`}>
@@ -219,12 +234,15 @@ export function Overview() {
           </Card>
         )}
 
-        <Card section="wallets" title="Agent wallets">
+        <Card section="wallets" params={totals?.count === 0 ? { create: '1' } : undefined} title="Agent wallets">
           <Problem error={agents.error} />
           {!totals || !agents.data ? (
             <Empty>Loading agent wallets…</Empty>
           ) : totals.count === 0 ? (
-            <Empty>No agent wallets yet. Create one →</Empty>
+            <Empty>
+              No agent wallets yet.
+              <Cta>Create agent wallet</Cta>
+            </Empty>
           ) : (
             <>
               <div className="overview-numbers">
@@ -252,7 +270,16 @@ export function Overview() {
 
         <Card section="mcp" title="MCP access">
           <Problem error={keys.error} />
-          {keys.data === null ? <Empty>Loading keys…</Empty> : keys.data === 0 ? <Empty>No API key yet. Create one →</Empty> : <Figure label="API keys" value={keys.data} testId="overview-keys" />}
+          {keys.data === null ? (
+            <Empty>Loading keys…</Empty>
+          ) : keys.data === 0 ? (
+            <Empty>
+              No API key yet.
+              <Cta>Create an MCP key</Cta>
+            </Empty>
+          ) : (
+            <Figure label="API keys" value={keys.data} testId="overview-keys" />
+          )}
         </Card>
       </div>
     </div>

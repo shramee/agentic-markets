@@ -58,6 +58,18 @@ export interface CustomerSummary {
   reclaim: number;
 }
 
+/** A Job waiting on the Customer, and what it waits for: a Delivery to inspect (`accept`), a Review to leave or a Job to reclaim. */
+export interface CustomerTodo {
+  id: string;
+  action: 'accept' | 'review' | 'reclaim';
+}
+
+/** The Customer's Jobs that wait on them at `now` (unix seconds, the Escrow's clock): Deliveries, then Reviews, then reclaims, each in Job order. */
+export function customerTodo(jobs: JobView[], now: number): CustomerTodo[] {
+  const actions = jobs.map((job) => ({ id: job.id, actions: customerStanding(job, now).actions }));
+  return (['accept', 'review', 'reclaim'] as const).flatMap((action) => actions.filter((j) => j.actions.includes(action)).map((j) => ({ id: j.id, action })));
+}
+
 /** The Customer's Jobs by status and the ones waiting on them, at `now` (unix seconds, the Escrow's clock). */
 export function customerSummary(jobs: JobView[], now: number): CustomerSummary {
   const summary: CustomerSummary = { byStatus: [], inspect: 0, review: 0, reclaim: 0 };
@@ -65,11 +77,9 @@ export function customerSummary(jobs: JobView[], now: number): CustomerSummary {
     const count = jobs.filter((j) => j.status === status).length;
     if (count) summary.byStatus.push({ status, count });
   }
-  for (const job of jobs) {
-    const { actions } = customerStanding(job, now);
-    if (actions.includes('accept')) summary.inspect++;
-    if (actions.includes('review')) summary.review++;
-    if (actions.includes('reclaim')) summary.reclaim++;
+  for (const { action } of customerTodo(jobs, now)) {
+    if (action === 'accept') summary.inspect++;
+    else summary[action]++;
   }
   return summary;
 }
@@ -83,14 +93,25 @@ export interface ProviderFigures {
   toRespond: number;
 }
 
+/** A Job waiting on the Provider: a Funded Job to accept, an Accepted one to deliver, or a Dispute to answer (`respond`). */
+export interface ProviderTodo {
+  id: string;
+  action: 'accept' | 'deliver' | 'respond';
+}
+
+/** The Provider's Jobs that wait on them at `now`: Disputes, then Jobs to accept, then Jobs to deliver, each in Job order. */
+export function providerTodo(jobs: JobView[], now: number): ProviderTodo[] {
+  const actions = jobs.map((job) => ({ id: job.id, actions: jobActions(job, now).map((a) => a.action) }));
+  return (['respond', 'accept', 'deliver'] as const).flatMap((action) => actions.filter((j) => j.actions.includes(action)).map((j) => ({ id: j.id, action })));
+}
+
 export function providerFigures(jobs: JobView[], now: number): ProviderFigures {
   const f: ProviderFigures = { earned: 0n, toAccept: 0, toDeliver: 0, toRespond: 0 };
-  for (const job of jobs) {
-    if ((job.status === 'Released' || job.status === 'Ruled') && job.paidToProvider) f.earned += BigInt(job.paidToProvider);
-    const actions = jobActions(job, now).map((a) => a.action);
-    if (actions.includes('accept')) f.toAccept++;
-    if (actions.includes('deliver')) f.toDeliver++;
-    if (actions.includes('respond')) f.toRespond++;
+  for (const job of jobs) if ((job.status === 'Released' || job.status === 'Ruled') && job.paidToProvider) f.earned += BigInt(job.paidToProvider);
+  for (const { action } of providerTodo(jobs, now)) {
+    if (action === 'accept') f.toAccept++;
+    else if (action === 'deliver') f.toDeliver++;
+    else f.toRespond++;
   }
   return f;
 }
@@ -104,7 +125,8 @@ export function recentPayments<L extends { id: number; created_at: string }>(age
 }
 
 /** Agents whose gas is under half of what a fresh Agent gets (the rule the Agents section's funding default uses). */
-export const lowGas = (agents: Pick<AgentFigures, 'balanceNative'>[], agentGas: string) => agents.filter((a) => Number(a.balanceNative) < Number(agentGas) / 2).length;
+export const gasLow = (agent: Pick<AgentFigures, 'balanceNative'>, agentGas: string) => Number(agent.balanceNative) < Number(agentGas) / 2;
+export const lowGas = (agents: Pick<AgentFigures, 'balanceNative'>[], agentGas: string) => agents.filter((a) => gasLow(a, agentGas)).length;
 
 /** The TestUSDC sitting on the Customer's keys, which Refunds shields into the Treasury; each key counted once. */
 export function refundsHeld(jobs: { key: { index: number }; usdc: bigint }[]): { keys: number; usdc: bigint } {
