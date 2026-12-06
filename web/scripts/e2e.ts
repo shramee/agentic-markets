@@ -71,7 +71,7 @@ const maxRelayFee = BigInt(Math.round(Number(process.env.E2E_MAX_RELAY_FEE ?? 25
 async function checkedQuote(params: object): Promise<Quote> {
   const q = await post<Quote>('/api/relay/quote', params);
   if (BigInt(q.feeIn) > maxRelayFee) {
-    throw new Error(`FAIL: the relayer's ${q.feeNative} native fee costs ${fmt(BigInt(q.feeIn))} USDC at the pool's price, above E2E_MAX_RELAY_FEE; the relay pool needs HBAR (scripts/hedera.sh add-liquidity)`);
+    throw new Error(`FAIL: the relayer's ${q.feeNative} native fee costs ${fmt(BigInt(q.feeIn))} USDC at the pool's price, above E2E_MAX_RELAY_FEE: the pool's HBAR price is too high, and selling HBAR into the pool brings it back down`);
   }
   return q;
 }
