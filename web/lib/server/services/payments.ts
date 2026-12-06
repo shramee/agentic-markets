@@ -32,7 +32,7 @@ async function units(amount: string | number): Promise<number> {
   return Number(u);
 }
 
-async function enforce(agent: AgentRow, amount: number) {
+export async function enforce(agent: AgentRow, amount: number) {
   const { decimals, symbol } = await tokenInfo();
   const r = check(agent, amount, (u) => `${fromUnits(u, decimals)} ${symbol}`);
   if (!r.ok) throw new PolicyError(r.reason, r.remaining);
@@ -44,7 +44,7 @@ export function deliver(name: string, envelope: unknown) {
 }
 
 /** Runs a write the agent signs, naming an empty gas tank as the reason it fails. */
-async function withGas<T>(fn: () => Promise<T>): Promise<T> {
+export async function withGas<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
