@@ -920,52 +920,111 @@ table.log td:last-child {
   gap: 8px;
 }
 
-.console-grid {
+.console-body {
   display: grid;
-  grid-template-columns: 360px 1fr;
-  grid-template-areas:
-    'treasury fleet'
-    'mcp fleet'
-    'pay fleet'
-    'hire hire'
-    'shield .'
-    'jobs jobs'
-    'provider provider';
-  grid-template-rows: auto auto 1fr auto auto auto auto;
-  gap: 20px;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 32px;
   align-items: start;
 }
 
-.treasury {
-  grid-area: treasury;
+.console-nav {
+  position: sticky;
+  top: 88px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  background: var(--midnight);
 }
 
-.fleet {
-  grid-area: fleet;
+.console-nav a {
+  padding: 12px 16px;
+  border-left: 2px solid transparent;
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  text-decoration: none;
+  white-space: nowrap;
 }
 
-.pay {
-  grid-area: pay;
+.console-nav a + a {
+  border-top: 1px solid var(--line);
 }
 
-.mcp {
-  grid-area: mcp;
+.console-nav a:hover {
+  color: var(--ink);
 }
 
-.hire {
-  grid-area: hire;
+.console-nav a.active {
+  color: var(--ink);
+  border-left-color: var(--coral);
+  background: var(--midnight-3);
 }
 
-.shield {
-  grid-area: shield;
+.console-section {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
 }
 
-.jobs {
-  grid-area: jobs;
+.overview {
+  columns: 2 320px;
+  column-gap: 20px;
 }
 
-.provider {
-  grid-area: provider;
+a.overview-card {
+  display: block;
+  break-inside: avoid;
+  margin-bottom: 20px;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.overview-card:hover {
+  border-color: var(--line-2);
+}
+
+.overview-card .panel-head .go {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.overview-card:hover .panel-head .go {
+  color: var(--coral);
+}
+
+.overview-needs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overview-needs a {
+  color: var(--coral);
+  text-decoration: none;
+}
+
+.overview-needs a:hover {
+  text-decoration: underline;
+}
+
+.overview-member + .overview-member {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.overview-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 12px 16px;
+}
+
+.overview-numbers .stat-value {
+  font-size: 22px;
 }
 
 .gate {
@@ -1057,18 +1116,26 @@ table.log td:last-child {
   word-break: break-all;
 }
 
-@media (max-width: 960px) {
-  .console-grid {
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      'treasury'
-      'mcp'
-      'fleet'
-      'pay'
-      'hire'
-      'shield'
-      'jobs'
-      'provider';
+@media (max-width: 860px) {
+  .console-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .console-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .console-nav a {
+    border-left: 0;
+    border-bottom: 2px solid transparent;
+  }
+  .console-nav a + a {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+  .console-nav a.active {
+    border-bottom-color: var(--coral);
   }
 }
 
