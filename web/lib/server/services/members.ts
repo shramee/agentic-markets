@@ -111,6 +111,8 @@ async function run(name: string, wanted: Hex | null): Promise<Binding> {
     data: encodeFunctionData({ abi: registryAbi, functionName: 'bind', args: [namehash(name), plan.address] }),
   });
   boundNames.add(name);
+  // A late import: the indexer's imports lead back to this file.
+  (await import('./market-indexer')).MarketIndexer.forget(namehash(name));
   return { name, address: plan.address, txHash: hash ?? null };
 }
 

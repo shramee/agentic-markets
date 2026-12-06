@@ -6,8 +6,16 @@ import { encodeAbiParameters, encodeEventTopics, zeroHash, type Hex } from 'viem
 vi.mock('server-only', () => ({}));
 vi.mock('../env', () => ({
   env: () => ({ databasePath: ':memory:' }),
-  marketEnv: () => ({ startBlock: 100n, logPageBlocks: 10n, memberParent: 'agent.mistcash.eth' }),
+  marketEnv: () => ({
+    startBlock: 100n,
+    logPageBlocks: 10n,
+    memberParent: 'agent.mistcash.eth',
+    escrow: '0x00000000000000000000000000000000000000E1',
+    registry: '0x00000000000000000000000000000000000000E2',
+  }),
 }));
+const rpc = vi.hoisted(() => ({ readContract: vi.fn() }));
+vi.mock('../chain', () => ({ mistChain: () => ({ publicClient: rpc }) }));
 
 import { escrowAbi } from '../../shared/market-escrow';
 import { namehash } from '../../shared/names';
@@ -353,6 +361,49 @@ describe('MarketIndexer', () => {
     expect(await MarketIndexer.reputationOf(alice, chain)).toEqual({ jobsCompleted: 3, reviewCount: 3, scoreSum: 13, averageScore: 4.33, disputesLost: 0 });
     expect(await MarketIndexer.account(alice, chain)).toBe(providerAddr.toLowerCase());
     expect(await MarketIndexer.account(bob, chain)).toBeNull();
+  });
+});
+
+describe('chain reads from the app’s own chain', () => {
+  const counters = { jobsCompleted: 2, reviewCount: 1, scoreSum: 5, disputesLost: 0 };
+  beforeEach(() => {
+    MarketIndexer.forget(alice);
+    MarketIndexer.forget(bob);
+    rpc.readContract.mockReset().mockImplementation(async ({ functionName }: { functionName: string }) =>
+      functionName === 'reputationOf' ? { jobsCompleted: 2n, reviewCount: 1n, scoreSum: 5n, disputesLost: 0n } : providerAddr,
+    );
+  });
+
+  it('are shared for a few seconds, per Provider', async () => {
+    const reads = [await MarketIndexer.reputationOf(alice), await MarketIndexer.reputationOf(alice), await MarketIndexer.account(alice), await MarketIndexer.account(alice)];
+    expect(reads[0]).toEqual({ ...counters, averageScore: 5 });
+    expect(reads[2]).toBe(providerAddr.toLowerCase());
+    expect(rpc.readContract).toHaveBeenCalledTimes(2);
+    await MarketIndexer.reputationOf(bob);
+    await MarketIndexer.account(bob);
+    expect(rpc.readContract).toHaveBeenCalledTimes(4);
+  });
+
+  it('are read again after forget', async () => {
+    await MarketIndexer.account(alice);
+    MarketIndexer.forget(alice);
+    await MarketIndexer.account(alice);
+    expect(rpc.readContract).toHaveBeenCalledTimes(2);
+  });
+
+  it('do not keep a failure, which callers see as a generic 503', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    rpc.readContract.mockRejectedValueOnce(new Error('fetch failed http://rpc.example/secret-path'));
+    await expect(MarketIndexer.reputationOf(alice)).rejects.toMatchObject({ status: 503, message: 'The marketplace is temporarily unavailable.' });
+    expect(await MarketIndexer.reputationOf(alice)).toMatchObject(counters);
+    error.mockRestore();
+  });
+
+  it('are not shared when a chain is passed in', async () => {
+    const { chain } = fake([], 0, Infinity, { [alice]: counters });
+    await MarketIndexer.reputationOf(alice, chain);
+    await MarketIndexer.reputationOf(alice, chain);
+    expect(rpc.readContract).not.toHaveBeenCalled();
   });
 });
 
