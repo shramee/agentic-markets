@@ -3,29 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CodeBlock } from '@/components/CodeBlock';
 import { useMist } from '@/lib/client/MistProvider';
-import type { PublicConfig } from '@/lib/shared/config';
+import { BUILD_COMMAND, CLIENTS, KEY_PLACEHOLDER, mcpTools } from '@/lib/shared/mcpInstall';
 
 interface ApiKey {
   id: string;
   label: string;
   createdAt: string;
   lastUsedAt: string | null;
-}
-
-export function mcpSnippet(config: PublicConfig, apiKey: string) {
-  return JSON.stringify(
-    {
-      mcpServers: {
-        'mist-agent': {
-          command: 'node',
-          args: [config.mcp.serverPath],
-          env: { MIST_AGENT_API_URL: config.mcp.apiUrl, MIST_AGENT_API_KEY: apiKey },
-        },
-      },
-    },
-    null,
-    2,
-  );
 }
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
@@ -36,6 +20,8 @@ export function McpAccess() {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [label, setLabel] = useState('');
   const [fresh, setFresh] = useState<string | null>(null);
+  const [clientId, setClientId] = useState<(typeof CLIENTS)[number]['id']>(CLIENTS[0].id);
+  const client = CLIENTS.find((c) => c.id === clientId) ?? CLIENTS[0];
 
   const load = useCallback(async () => setKeys((await api<{ keys: ApiKey[] }>('/api/keys')).keys), [api]);
   useEffect(() => {
@@ -69,28 +55,59 @@ export function McpAccess() {
           A new device or folder gets its own agent automatically.
         </p>
 
-        {fresh ? (
-          <div className="stack-sm">
+        <div className="stack-sm">
+          <strong style={{ fontSize: 13 }}>1. Build the server</strong>
+          <CodeBlock code={BUILD_COMMAND} label="From the funded-agents checkout" />
+        </div>
+
+        <div className="stack-sm">
+          <strong style={{ fontSize: 13 }}>2. Create a key</strong>
+          {fresh ? (
             <div className="notice">
-              Paste this into your MCP client&apos;s config. <strong style={{ color: 'var(--coral)' }}>The key is shown once.</strong>
+              Your key is in the config below. <strong style={{ color: 'var(--coral)' }}>It is shown once.</strong>{' '}
+              <button className="btn sm ghost" onClick={() => setFresh(null)}>
+                I saved the key
+              </button>
             </div>
-            <CodeBlock code={mcpSnippet(config, fresh)} label="mcpServers" />
-            <span className="faint" style={{ fontSize: 12 }}>
-              Optional env: <code>MIST_AGENT_DEVICE</code> (default: hostname) and <code>MIST_AGENT_PATH</code> (default: the
-              client&apos;s workspace root, else its working directory).
-            </span>
-            <button className="btn sm ghost" onClick={() => setFresh(null)}>
-              I saved the key
-            </button>
-          </div>
-        ) : (
+          ) : (
+            <div className="row">
+              <input className="input" placeholder="Label, e.g. laptop" value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Key label" />
+              <button className="btn" onClick={create} disabled={!!task}>
+                New key
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="stack-sm">
+          <strong style={{ fontSize: 13 }}>3. Add it to your MCP host</strong>
           <div className="row">
-            <input className="input" placeholder="Label, e.g. laptop" value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Key label" />
-            <button className="btn" onClick={create} disabled={!!task}>
-              New key
-            </button>
+            {CLIENTS.map((c) => (
+              <button key={c.id} className={`btn sm${c.id === clientId ? '' : ' ghost'}`} onClick={() => setClientId(c.id)}>
+                {c.name}
+              </button>
+            ))}
           </div>
-        )}
+          <CodeBlock code={client.snippet(config.mcp, fresh ?? KEY_PLACEHOLDER)} label={client.where} />
+          <span className="faint" style={{ fontSize: 12 }}>
+            Optional env: <code>MIST_AGENT_DEVICE</code> (default: hostname) and <code>MIST_AGENT_PATH</code> (default: the
+            client&apos;s workspace root, else its working directory).
+          </span>
+        </div>
+
+        <div className="stack-sm">
+          <strong style={{ fontSize: 13 }}>4. Ask the agent to call get_agent_wallet</strong>
+          <span className="faint" style={{ fontSize: 12 }}>
+            The first call from a new device and path creates its agent; fund it from its card. Tools:{' '}
+            {mcpTools(!!config.ensParent).map((t, i) => (
+              <span key={t.name}>
+                {i > 0 && ', '}
+                <code>{t.name}</code>
+              </span>
+            ))}
+            . The full instructions are at <a href="/llms.txt">/llms.txt</a>.
+          </span>
+        </div>
 
         {keys.length > 0 && (
           <table className="log">
