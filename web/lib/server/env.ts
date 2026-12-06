@@ -53,6 +53,11 @@ function readMarket() {
     logPageBlocks: BigInt(opt('MARKET_LOG_PAGE_BLOCKS', '1000')),
     /** The parent of Member names, so a bare label names a Member. */
     memberParent: process.env.ENS_PARENT_NAME || null,
+    /** The Committee's Hedera account and the EVM address the Escrow knows it by. */
+    committee:
+      process.env.MARKET_COMMITTEE_ACCOUNT && process.env.MARKET_COMMITTEE_ADDRESS
+        ? { account: need('MARKET_COMMITTEE_ACCOUNT'), address: need('MARKET_COMMITTEE_ADDRESS') as Hex }
+        : null,
   };
 }
 

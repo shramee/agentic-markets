@@ -590,6 +590,23 @@ pre,
   color: var(--coral);
 }
 
+/* ── Committee ────────────────────────────────────────────────────────── */
+
+.committee-case,
+.committee-case > div {
+  min-width: 0;
+}
+
+.committee-case {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Signed call data is one long hex string: wrap it instead of widening the page. */
+.committee-case .code pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ── Modal ────────────────────────────────────────────────────────────── */
 
 .modal-backdrop {
