@@ -21,6 +21,7 @@ import {
   type ProviderJob,
   type ProviderSigner,
 } from '@/lib/shared/market-provider';
+import { sendAfterPrevious } from './chain';
 import { MarketApiError } from './market';
 
 /** The Member key as a Provider's signer: its address is what MemberRegistry binds the name to. */
@@ -43,7 +44,9 @@ export function humanSigner(opts: {
     signMessage: (message) => account.signMessage({ message }),
     writeEscrow: async (functionName, args) => {
       if (!config.market) throw new Error('The marketplace is not deployed on this chain.');
-      const hash = await wallet.writeContract({ address: config.market.escrow, abi: escrowAbi, functionName, args } as never);
+      const { escrow } = config.market;
+      // A step that builds on the Customer's or the one before it: Hashio's gas estimate can lag the last receipt.
+      const hash = await sendAfterPrevious(() => wallet.writeContract({ address: escrow, abi: escrowAbi, functionName, args } as never));
       const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
       if (receipt.status !== 'success') throw new Error(`Transaction reverted: ${hash}`);
       return hash;

@@ -88,9 +88,10 @@ export function ProviderPanel() {
     setVersion((v) => v + 1);
   }, [api]);
 
+  // A Member name claimed from the console adds a name to list under.
   useEffect(() => {
     if (consoleKey) void load();
-  }, [consoleKey, load]);
+  }, [consoleKey, memberName, load]);
 
   return (
     <section className="panel provider" aria-label="Provider">
