@@ -59,9 +59,7 @@ export function McpAccess() {
   return (
     <section className="panel mcp">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">02</span>MCP access
-        </h2>
+        <h2>MCP access</h2>
       </div>
       <div className="panel-body">
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>
