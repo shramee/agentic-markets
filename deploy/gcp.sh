@@ -38,7 +38,7 @@ setup)
   g secrets add-iam-policy-binding "$SECRET" --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor >/dev/null
   g compute addresses describe "$NAME-ip" --region "$REGION" >/dev/null 2>&1 || g compute addresses create "$NAME-ip" --region "$REGION"
   g compute firewall-rules describe "$NAME-web" >/dev/null 2>&1 ||
-    g compute firewall-rules create "$NAME-web" --allow tcp:80,tcp:443,udp:443 --target-tags "$NAME"
+    g compute firewall-rules create "$NAME-web" --allow tcp:80,tcp:443 --target-tags "$NAME"
   g compute disks describe "$NAME-data" --zone "$ZONE" >/dev/null 2>&1 ||
     g compute disks create "$NAME-data" --zone "$ZONE" --size "${DISK_GB}GB" --type pd-balanced
   g compute instances describe "$NAME" --zone "$ZONE" >/dev/null 2>&1 ||
