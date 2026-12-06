@@ -37,6 +37,7 @@ export const escrowAbi = parseAbi([
   'function inspectionWindow() view returns (uint64)',
   'function responseWindow() view returns (uint64)',
   'function REVIEW_WINDOW() view returns (uint64)',
+  'function feeAddress() view returns (address)',
 ]);
 
 /** What a Job copies from its Service when funded. */

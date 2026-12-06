@@ -4,13 +4,28 @@
 // RelayRouter (docs/relay-middleware.md): join, deposit, funding a fresh agent
 // with gas, a private payment paid for by a fee withdrawal, and the recipient
 // withdrawing it. The reserve admin key pays the test accounts' starting gas.
+// The recipient is the marketplace's Provider, who withdraws to their Member
+// key with gas; where the marketplace is deployed, scripts/e2e-market.ts then
+// runs the Job lifecycle between that Provider and the payer's Treasury. The
+// Provider is the same MIST identity on every run, so its join, Member name
+// and Service carry over: .dev/e2e-provider.json (mode 600) keeps its secret
+// and wallet state.
+//
+// Every relay is quoted first, and a relayer fee above E2E_MAX_RELAY_FEE
+// (USDC, default 25) stops the run before anything is proved.
 //
 //   npm run e2e
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createPublicClient, createWalletClient, defineChain, encodeFunctionData, erc20Abi, http, parseAbi, parseEther, toHex, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
-import { CORE_ABI, MistClient, ownerOf, rand, type AddressBook, type ChainAdapter, type Note, type SentTx } from '@mistcash/sdk';
+import { CORE_ABI, MistClient, ownerOf, rand, type AddressBook, type ChainAdapter, type Note, type SentTx, type StorageAdapter } from '@mistcash/sdk';
 import { loadProver } from '@mistcash/sdk/prover';
+import { memberKey } from '@/lib/client/identity';
+import { sendAfterPrevious } from '@/lib/client/chain';
+import { loadWallet, saveWallet } from '@/lib/client/storage';
+import { MistTreasuryService } from '@/lib/client/treasury';
+import type { RelayQuote } from '@/lib/shared/relay';
+import { PRICE, runMarket, settled, type MarketRun } from './e2e-market';
 
 const env = Object.fromEntries(
   readFileSync(new URL('../.env.local', import.meta.url), 'utf8')
@@ -37,7 +52,7 @@ const prover = await loadProver();
 
 async function send(account: PrivateKeyAccount, tx: { to: Hex; data: Hex; value?: bigint }): Promise<SentTx> {
   const wallet = createWalletClient({ chain, transport: http(env.HEDERA_RPC_URL), account });
-  const hash = await wallet.sendTransaction(tx);
+  const hash = await sendAfterPrevious(() => wallet.sendTransaction(tx));
   const r = await pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
   if (r.status !== 'success') throw new Error(`reverted: ${hash}`);
   return { hash, receipt: { transactionHash: hash, gasUsed: r.gasUsed, status: r.status, logs: r.logs } };
@@ -50,14 +65,17 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return json as T;
 }
 
-interface Quote {
-  router: Hex;
-  payload: string;
-  terms: { swapToFeeAmount: string; relayerFee: string; finalRecipient: Hex };
-  feeNative: string;
-  gasNative: string;
+type Quote = RelayQuote;
+const maxRelayFee = BigInt(Math.round(Number(process.env.E2E_MAX_RELAY_FEE ?? 25) * 1e6));
+/** The relay terms, refused when the relayer's fee costs more than E2E_MAX_RELAY_FEE at the pool's price. */
+async function checkedQuote(params: object): Promise<Quote> {
+  const q = await post<Quote>('/api/relay/quote', params);
+  if (BigInt(q.feeIn) > maxRelayFee) {
+    throw new Error(`FAIL: the relayer's ${q.feeNative} native fee costs ${fmt(BigInt(q.feeIn))} USDC at the pool's price, above E2E_MAX_RELAY_FEE: the pool's HBAR price is too high, and selling HBAR into the pool brings it back down`);
+  }
+  return q;
 }
-const quote = (recipient: Hex, gas = '0') => post<Quote>('/api/relay/quote', { recipient, gas });
+const quote = (recipient: Hex, gas = '0') => checkedQuote({ recipient, gas });
 let credit: string | undefined;
 
 function chainFor(account: PrivateKeyAccount): ChainAdapter {
@@ -84,8 +102,9 @@ function chainFor(account: PrivateKeyAccount): ChainAdapter {
 const HANDLE_ZKP = encodeFunctionData({ abi, functionName: 'handleZkp', args: [[0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], []] }).slice(0, 10);
 
 const ME = 'me (MIST)';
-function clientFor(account: PrivateKeyAccount, secret: string) {
+function clientFor(account: PrivateKeyAccount, secret: string, store?: StorageAdapter) {
   return new MistClient({
+    store,
     book,
     chainId,
     chain: chainFor(account),
@@ -119,12 +138,17 @@ const assert = (ok: boolean, msg: string) => {
   console.log(`ok  ${msg}`);
 };
 
+// Nothing is spent while the relay pool prices the relayer's fee too high.
+const preflight = await quote(funder.address);
+console.log(`relayer fee ${preflight.feeNative} native, ${fmt(BigInt(preflight.feeIn))} USDC at the pool's price`);
+
 // ── payer ────────────────────────────────────────────────────────────────
 const user = privateKeyToAccount(generatePrivateKey());
 console.log(`payer ${user.address}`);
 await send(funder, { to: user.address, data: '0x', value: parseEther('7') });
 await send(user, { to: book.token, data: encodeFunctionData({ abi: parseAbi(['function faucet(address,uint256)']), functionName: 'faucet', args: [user.address, usdc(1000)] }) });
-const payer = clientFor(user, rand());
+const payerSecret = rand();
+const payer = clientFor(user, payerSecret);
 
 console.log('join (self-submitted)');
 await join(payer);
@@ -142,27 +166,41 @@ const swap1 = BigInt(q1.terms.swapToFeeAmount);
 console.log(`   relayer fee ${q1.feeNative}, agent gas ~${q1.gasNative}, swapping ${fmt(swap1)} USDC`);
 const relayerBefore = await pub.getBalance({ address: relayer.address });
 const w = await payer.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(10) + swap1, withdrawTo: q1.router, txPayload: BigInt(q1.payload) });
-const agentUsdc = await balance(agent.address);
+const agentUsdc = await settled(() => balance(agent.address), (b) => b === usdc(10));
 assert(agentUsdc === usdc(10), `agent holds exactly 10 USDC (${w.secs.toFixed(1)}s proof)`);
-const agentGas = await pub.getBalance({ address: agent.address });
+const agentGas = await settled(() => pub.getBalance({ address: agent.address }), (g) => g >= parseEther('1'));
 assert(agentGas >= parseEther('1'), `agent holds ${Number(agentGas) / 1e18} native of gas (at least the 1 asked for)`);
 const tx = await pub.getTransaction({ hash: w.receipt.transactionHash });
 assert(tx.from.toLowerCase() === relayer.address.toLowerCase() && tx.to?.toLowerCase() === q1.router.toLowerCase(), 'the relayer submitted the spend to the router');
 const receipt = await pub.getTransactionReceipt({ hash: w.receipt.transactionHash });
-const relayerAfter = await pub.getBalance({ address: relayer.address });
+const relayerAfter = await settled(() => pub.getBalance({ address: relayer.address }), (a) => a >= relayerBefore);
 console.log(`   gas used ${receipt.gasUsed}; relayer balance ${relayerAfter >= relayerBefore ? '+' : '-'}${Number(relayerAfter > relayerBefore ? relayerAfter - relayerBefore : relayerBefore - relayerAfter) / 1e18}`);
 assert(relayerAfter >= relayerBefore, 'the relayer earned at least its gas back');
 
 console.log('agent sends 1 USDC with its own gas');
 await send(agent, { to: book.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [funder.address, usdc(1)] }) });
-assert((await balance(agent.address)) === agentUsdc - usdc(1), 'agent transfer landed');
+assert((await settled(() => balance(agent.address), (b) => b === agentUsdc - usdc(1))) === agentUsdc - usdc(1), 'agent transfer landed');
 
 console.log('private pay 40 to another MIST owner, paid by a fee withdrawal');
+const providerFile = new URL('../../.dev/e2e-provider.json', import.meta.url);
+const providerState: { secret: string; store: Record<string, string> } = existsSync(providerFile)
+  ? JSON.parse(readFileSync(providerFile, 'utf8'))
+  : { secret: rand(), store: {} };
+const saveProvider = () => writeFileSync(providerFile, JSON.stringify(providerState, null, 2), { mode: 0o600 });
+saveProvider();
+const providerStore: StorageAdapter = {
+  get: (key) => providerState.store[key] ?? null,
+  set: (key, value) => {
+    providerState.store[key] = value;
+    saveProvider();
+  },
+};
 const recipientKey = generatePrivateKey();
-const recipientSecret = rand();
+const recipientSecret = providerState.secret;
+const providerMember = privateKeyToAccount(memberKey(recipientSecret));
 const recipientOwner = await ownerOf(ME, { secret: recipientSecret, hash2: prover.hash2 });
 const blinding = rand();
-const q2 = await post<Quote>('/api/relay/quote', { privateSend: true });
+const q2 = await checkedQuote({ privateSend: true });
 const swap2 = BigInt(q2.terms.swapToFeeAmount);
 const before = payer.total(payer.unspent(book.reserve, ME));
 const relayerUsdc = await balance(relayer.address);
@@ -174,17 +212,26 @@ const received = payer.notes.find((n) => n.kind === 'received' && n.blinding ===
 assert(!!received && received.amount === usdc(40), 'payment note appended');
 assert(payer.total(payer.unspent(book.reserve, ME)) === before - usdc(40) - swap2, 'payer paid 40 plus the relay fee');
 
-console.log('recipient joins (its own gas) and withdraws the payment through the router');
 const recipientAccount = privateKeyToAccount(recipientKey);
-await send(funder, { to: recipientAccount.address, data: '0x', value: parseEther('1.5') });
-const recipient = clientFor(recipientAccount, recipientSecret);
-await join(recipient);
+const recipient = clientFor(recipientAccount, recipientSecret, providerStore);
+await loadWallet(recipient, providerStore);
+if (!(await recipient.isMember(book.reserve, ME))) {
+  console.log('recipient joins (its own gas)');
+  await send(funder, { to: recipientAccount.address, data: '0x', value: parseEther('1.5') });
+  await join(recipient);
+  await saveWallet(recipient, providerStore);
+}
+console.log('recipient withdraws the payment to its Member key through the router, buying it 2 native of gas for its Job steps');
 recipient.notes.push({ ...received, id: ME, kind: 'deposit' });
-const out = privateKeyToAccount(generatePrivateKey()).address;
-const q3 = await quote(out);
+const out = providerMember.address;
+const [outUsdc, outGas] = await Promise.all([balance(out), pub.getBalance({ address: out })]);
+const q3 = await quote(out, '2');
 await recipient.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(40), withdrawTo: q3.router, txPayload: BigInt(q3.payload) });
-const got = await balance(out);
-assert(got === usdc(40) - BigInt(q3.terms.swapToFeeAmount), `recipient got ${fmt(got)} of 40 USDC after the relay fee`);
+await saveWallet(recipient, providerStore);
+const expected = usdc(40) - BigInt(q3.terms.swapToFeeAmount);
+const got = (await settled(() => balance(out), (b) => b - outUsdc === expected)) - outUsdc;
+assert(got === expected, `recipient got ${fmt(got)} of 40 USDC after the relay fee`);
+assert((await settled(() => pub.getBalance({ address: out }), (g) => g - outGas >= parseEther('2'))) - outGas >= parseEther('2'), 'and at least 2 native of gas');
 
 console.log('unpaid spends are refused');
 const stray = (input: bigint[]) => encodeFunctionData({ abi, functionName: 'handleZkp', args: [[0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], input as never, []] });
@@ -197,4 +244,38 @@ assert(/binds no terms/.test(await refusal(stray(toRouter))), 'a withdrawal bind
 assert(/private sends paid/.test(await refusal(stray(Array(14).fill(0n)), { credit: q2.payload })), 'a used credit pays for no second private send');
 
 console.log('\nall MIST flows pass');
+
+if (env.MARKET_ESCROW_ADDRESS && env.MARKET_REGISTRY_ADDRESS && env.ENS_PARENT_NAME) {
+  const config: MarketRun['config'] = {
+    chainId,
+    chainName: chain.name,
+    rpcUrl: env.HEDERA_RPC_URL,
+    nativeSymbol: chainId === 296 ? 'HBAR' : 'ETH',
+    explorerUrl: env.EXPLORER_URL || (chainId === 296 ? 'https://hashscan.io/testnet' : null),
+    startBlock: String(startBlock),
+    book,
+    token: { decimals: 6, symbol: 'USDC' },
+    ensParent: env.ENS_PARENT_NAME,
+    devWallet: false,
+    agentGas: env.AGENT_GAS ?? '1',
+    market: { registry: env.MARKET_REGISTRY_ADDRESS as Hex, escrow: env.MARKET_ESCROW_ADDRESS as Hex, committee: null },
+    customerGas: env.CUSTOMER_GAS ?? '2',
+    mcp: { serverPath: '', apiUrl: APP },
+  };
+  assert(payer.total(payer.unspent(book.reserve, ME)) >= 3n * PRICE, 'the payer\'s Treasury holds three Jobs\' price');
+  await runMarket({
+    app: APP,
+    pub,
+    config,
+    hash2: prover.hash2,
+    send,
+    quote,
+    assert,
+    customer: { treasury: new MistTreasuryService(payer, book.reserve, payerSecret), secret: payerSecret },
+    provider: { secret: recipientSecret, label: `e2e-${providerMember.address.slice(2, 10).toLowerCase()}` },
+  });
+  console.log('\nall marketplace flows pass');
+} else {
+  console.log('\nthe marketplace is not deployed on this chain: its flows are skipped');
+}
 process.exit(0);

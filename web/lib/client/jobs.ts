@@ -12,6 +12,7 @@ import { MAX_NOTE_BYTES, escrowAbi } from '@/lib/shared/market-escrow';
 import type { JobView } from '@/lib/shared/market-jobs';
 import { openDocument, sealDocument, storeMessage, storeRequest, type DocumentKind, type JobDocumentView, type Party } from '@/lib/shared/market-documents';
 import { inboxKeys, type MistReceive } from '@/lib/shared/receive';
+import { sendAfterPrevious } from './chain';
 
 type Market = NonNullable<PublicConfig['market']>;
 
@@ -155,7 +156,7 @@ export interface ActionContext {
 async function send(ctx: ActionContext, market: Market, c: CustomerJob, call: { functionName: string; args: readonly unknown[] }): Promise<Hex> {
   ctx.step(ACTION_STAGES.send);
   const wallet = (ctx.wallet ?? ((account) => createWalletClient({ account, chain: chainOf(ctx.config), transport: http(ctx.config.rpcUrl) })))(c.key.account);
-  const hash = await wallet.writeContract({ address: market.escrow, abi: escrowAbi, ...call } as never);
+  const hash = await sendAfterPrevious(() => wallet.writeContract({ address: market.escrow, abi: escrowAbi, ...call } as never));
   const receipt = await ctx.pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
   if (receipt.status !== 'success') throw new Error(`Transaction reverted: ${hash}`);
   return hash;
