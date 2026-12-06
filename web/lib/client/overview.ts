@@ -1,0 +1,119 @@
+// The numbers on the console's Overview, folded from what the services and
+// APIs already return: the Agent list, the Customer's and a Provider's Jobs.
+import { formatEther, parseEther } from 'viem';
+import { toUnits } from '@/lib/shared/config';
+import { customerStanding } from '@/lib/shared/market-escrow';
+import { JOB_STATUSES, type JobStatus, type JobView } from '@/lib/shared/market-jobs';
+import { jobActions } from '@/lib/shared/market-provider';
+
+/** What `GET /api/agents` returns per Agent that the Overview adds up. */
+export interface AgentFigures {
+  /** Decimal strings, as the API formats them. */
+  balanceUsdc: string;
+  balanceNative: string;
+  /** Token base units. */
+  spentToday: number;
+  dailyLimit: number;
+  maxPerTx: number;
+}
+
+/** An Agent as `GET /api/agents` lists it, with the figures the Overview adds up. */
+export interface OverviewAgent extends AgentFigures {
+  id: string;
+  name: string;
+  ensSubname: string | null;
+}
+
+export interface AgentTotals {
+  count: number;
+  /** Token base units. */
+  usdc: bigint;
+  /** Wei. */
+  native: bigint;
+  spentToday: bigint;
+  dailyLimit: bigint;
+}
+
+export function agentTotals(agents: AgentFigures[], tokenDecimals: number): AgentTotals {
+  const total: AgentTotals = { count: agents.length, usdc: 0n, native: 0n, spentToday: 0n, dailyLimit: 0n };
+  for (const a of agents) {
+    total.usdc += toUnits(a.balanceUsdc, tokenDecimals);
+    total.native += parseEther(a.balanceNative);
+    total.spentToday += BigInt(a.spentToday);
+    total.dailyLimit += BigInt(a.dailyLimit);
+  }
+  return total;
+}
+
+export const nativeText = (wei: bigint) => Number(formatEther(wei)).toLocaleString(undefined, { maximumFractionDigits: 4 });
+
+export interface CustomerSummary {
+  /** Jobs per status, in the Escrow's order, for the statuses that have any. */
+  byStatus: { status: JobStatus; count: number }[];
+  /** Jobs whose Delivery is open to inspect. */
+  inspect: number;
+  /** Closed Jobs still open to a Review. */
+  review: number;
+  /** Jobs the Provider let lapse, which the Customer can reclaim. */
+  reclaim: number;
+}
+
+/** The Customer's Jobs by status and the ones waiting on them, at `now` (unix seconds, the Escrow's clock). */
+export function customerSummary(jobs: JobView[], now: number): CustomerSummary {
+  const summary: CustomerSummary = { byStatus: [], inspect: 0, review: 0, reclaim: 0 };
+  for (const status of JOB_STATUSES) {
+    const count = jobs.filter((j) => j.status === status).length;
+    if (count) summary.byStatus.push({ status, count });
+  }
+  for (const job of jobs) {
+    const { actions } = customerStanding(job, now);
+    if (actions.includes('accept')) summary.inspect++;
+    if (actions.includes('review')) summary.review++;
+    if (actions.includes('reclaim')) summary.reclaim++;
+  }
+  return summary;
+}
+
+export interface ProviderFigures {
+  /** Token base units: what Released and Ruled Jobs paid the Provider. */
+  earned: bigint;
+  /** Funded Jobs to accept or decline, Accepted Jobs to deliver, Disputes to answer. */
+  toAccept: number;
+  toDeliver: number;
+  toRespond: number;
+}
+
+export function providerFigures(jobs: JobView[], now: number): ProviderFigures {
+  const f: ProviderFigures = { earned: 0n, toAccept: 0, toDeliver: 0, toRespond: 0 };
+  for (const job of jobs) {
+    if ((job.status === 'Released' || job.status === 'Ruled') && job.paidToProvider) f.earned += BigInt(job.paidToProvider);
+    const actions = jobActions(job, now).map((a) => a.action);
+    if (actions.includes('accept')) f.toAccept++;
+    if (actions.includes('deliver')) f.toDeliver++;
+    if (actions.includes('respond')) f.toRespond++;
+  }
+  return f;
+}
+
+/** Agents whose gas is under half of what a fresh Agent gets (the rule the Agents section's funding default uses). */
+export const lowGas = (agents: Pick<AgentFigures, 'balanceNative'>[], agentGas: string) => agents.filter((a) => Number(a.balanceNative) < Number(agentGas) / 2).length;
+
+/** The TestUSDC sitting on the Customer's keys, which Refunds shields into the Treasury; each key counted once. */
+export function refundsHeld(jobs: { key: { index: number }; usdc: bigint }[]): { keys: number; usdc: bigint } {
+  const byKey = new Map<number, bigint>();
+  for (const j of jobs) byKey.set(j.key.index, j.usdc);
+  const held = [...byKey.values()].filter((u) => u > 0n);
+  return { keys: held.length, usdc: held.reduce((a, b) => a + b, 0n) };
+}
+
+const PAGE = 200;
+
+/** Every Job of one Member name's Provider, read through the Jobs API a page at a time. */
+export async function providerJobs(api: <T>(path: string) => Promise<T>, member: string): Promise<JobView[]> {
+  const jobs: JobView[] = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const page = (await api<{ jobs: JobView[] }>(`/api/market/jobs?provider=${encodeURIComponent(member)}&limit=${PAGE}&offset=${offset}`)).jobs;
+    jobs.push(...page);
+    if (page.length < PAGE) return jobs;
+  }
+}
