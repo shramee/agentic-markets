@@ -88,6 +88,19 @@ const COMMITTEE_KEYS = `${repoRoot}.dev/committee-keys.json`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Hashio can answer a read from a node a block or two behind a receipt it
+ * just returned. Re-reads until `ok` holds, for up to 30 seconds, and returns
+ * the last value read.
+ */
+export async function settled<T>(read: () => Promise<T>, ok: (value: T) => boolean): Promise<T> {
+  for (let i = 0; ; i++) {
+    const value = await read();
+    if (ok(value) || i >= 15) return value;
+    await sleep(2_000);
+  }
+}
+
 export async function runMarket(run: MarketRun): Promise<void> {
   const { app, pub, config, send, assert } = run;
   const market = config.market;
@@ -110,6 +123,8 @@ export async function runMarket(run: MarketRun): Promise<void> {
   }
 
   const balance = (a: Address) => pub.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [a] });
+  /** The balance once it reads `want`, or the last value read. */
+  const balanceIs = (a: Address, want: bigint) => settled(() => balance(a), (b) => b === want);
 
   /** The Escrow's events in a receipt, by name. */
   function events(receipt: Pick<TransactionReceipt, 'logs'>, eventName: string) {
@@ -170,7 +185,7 @@ export async function runMarket(run: MarketRun): Promise<void> {
       scoreSum: start.scoreSum + (delta.scoreSum ?? 0),
       disputesLost: start.disputesLost + (delta.disputesLost ?? 0),
     });
-    const chain = await onChain(name);
+    const chain = await settled(() => onChain(name), (c) => JSON.stringify(c) === JSON.stringify(want));
     const viaApi = counters((await api<{ reputation: ReputationView }>(`/api/market/providers/${encodeURIComponent(name)}`)).reputation);
     assert(JSON.stringify(chain) === JSON.stringify(want), `Reputation after ${after} on chain: ${text(chain)}`);
     assert(JSON.stringify(viaApi) === JSON.stringify(want), `Reputation after ${after} through the API: ${text(viaApi)}`);
@@ -278,7 +293,7 @@ export async function runMarket(run: MarketRun): Promise<void> {
       isAddressEqual(hired.job.provider, provider.account.address) && isAddressEqual(hired.job.customer, key.account.address) && hired.job.price === PRICE,
       `Job #${id} funded by Customer key #${key.index} for ${fmt(PRICE)}, Provider ${provider.name}`,
     );
-    assert((await balance(key.account.address)) === 0n, 'the Customer key holds no TestUSDC after funding');
+    assert((await balanceIs(key.account.address, 0n)) === 0n, 'the Customer key holds no TestUSDC after funding');
     const job = await jobIn(id, 'Funded');
     assert(job.briefHash.toLowerCase() === hired.briefHash.toLowerCase() && job.providerName === provider.name, `the app indexes Job #${id} with its brief and Provider name`);
     const customer: Party = { account: key.account, inbox: bytesToHex(inboxKeys(key.privateKey).publicKey), inboxSecret: inboxKeys(key.privateKey).secretKey };
@@ -307,7 +322,7 @@ export async function runMarket(run: MarketRun): Promise<void> {
   /** Shields every spent Customer key's TestUSDC into the Treasury and checks it arrived. */
   async function shieldBack(expect: { key: CustomerKey; amount: bigint }) {
     const { treasury } = run.customer;
-    const held = await spentKeysHolding(keyOf, pub, token);
+    const held = await settled(() => spentKeysHolding(keyOf, pub, token), (h) => h.some((k) => k.index === expect.key.index && k.usdc === expect.amount));
     const mine = held.find((k) => k.index === expect.key.index);
     assert(mine?.usdc === expect.amount, `Customer key #${expect.key.index} holds ${fmt(expect.amount)} to shield`);
     const before = treasury.getShieldedBalance();
@@ -317,7 +332,7 @@ export async function runMarket(run: MarketRun): Promise<void> {
     }
     const total = done.reduce((s, d) => s + d.amount, 0n);
     assert(treasury.getShieldedBalance() === before + total, `the Treasury's shielded balance grew by ${fmt(total)}`);
-    assert((await balance(expect.key.account.address)) === 0n, `Customer key #${expect.key.index} holds no TestUSDC`);
+    assert((await balanceIs(expect.key.account.address, 0n)) === 0n, `Customer key #${expect.key.index} holds no TestUSDC`);
   }
 
   const feeAddress = await pub.readContract({ address: market.escrow, abi: escrowAbi, functionName: 'feeAddress' });
@@ -361,7 +376,7 @@ export async function runMarket(run: MarketRun): Promise<void> {
   const fee = PRICE / 4n;
   assert(released?.amount === PRICE - fee && released?.fee === fee, `release pays the Provider ${fmt(PRICE - fee)} and a ${fmt(fee)} Platform Fee`);
   assert(transfers(r).some((t) => isAddressEqual(t.to, feeAddress) && t.value === fee), `the Platform Fee went to the fee address ${feeAddress}`);
-  assert((await balance(provider.account.address)) === providerBefore + PRICE - fee, "the Provider's Member key received its 75%");
+  assert((await balanceIs(provider.account.address, providerBefore + PRICE - fee)) === providerBefore + PRICE - fee, "the Provider's Member key received its 75%");
   await jobIn(a.id, 'Released');
   await reputationIs(provider.name, start, { jobsCompleted: 1 }, 'the release');
   r = await customerTx('review', review(actions, await customerJob(a, 'Released'), REVIEW.score, REVIEW.note));
@@ -435,8 +450,8 @@ export async function runMarket(run: MarketRun): Promise<void> {
   const paid = events(r, 'JobReleased')[0];
   assert(paid?.amount === split.toProvider && paid?.fee === split.fee, `the Provider gets ${fmt(split.toProvider)} after a ${fmt(split.fee)} Platform Fee`);
   assert(transfers(r).some((t) => isAddressEqual(t.to, feeAddress) && t.value === split.fee), 'the Ruling\'s Platform Fee went to the fee address');
-  assert((await balance(c.key.account.address)) === customerBefore + split.toCustomer, "the Customer key's balance grew by its share");
-  assert((await balance(provider.account.address)) === providerBeforeC + split.toProvider, "the Provider's Member key's balance grew by its share");
+  assert((await balanceIs(c.key.account.address, customerBefore + split.toCustomer)) === customerBefore + split.toCustomer, "the Customer key's balance grew by its share");
+  assert((await balanceIs(provider.account.address, providerBeforeC + split.toProvider)) === providerBeforeC + split.toProvider, "the Provider's Member key's balance grew by its share");
   const ruledJob = await jobIn(c.id, 'Ruled');
   assert(ruledJob.customerBps === RULING_BPS && ruledJob.rulingReason === prepared.ruling.reason, 'the app shows the Ruling and its public reason');
   await reputationIs(provider.name, start, { jobsCompleted: 1, reviewCount: 1, scoreSum: REVIEW.score, disputesLost: 1 }, 'the Ruling');

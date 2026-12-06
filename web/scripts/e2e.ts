@@ -24,7 +24,7 @@ import { memberKey } from '@/lib/client/identity';
 import { loadWallet, saveWallet } from '@/lib/client/storage';
 import { MistTreasuryService } from '@/lib/client/treasury';
 import type { RelayQuote } from '@/lib/shared/relay';
-import { PRICE, runMarket, type MarketRun } from './e2e-market';
+import { PRICE, runMarket, settled, type MarketRun } from './e2e-market';
 
 const env = Object.fromEntries(
   readFileSync(new URL('../.env.local', import.meta.url), 'utf8')
@@ -165,20 +165,20 @@ const swap1 = BigInt(q1.terms.swapToFeeAmount);
 console.log(`   relayer fee ${q1.feeNative}, agent gas ~${q1.gasNative}, swapping ${fmt(swap1)} USDC`);
 const relayerBefore = await pub.getBalance({ address: relayer.address });
 const w = await payer.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(10) + swap1, withdrawTo: q1.router, txPayload: BigInt(q1.payload) });
-const agentUsdc = await balance(agent.address);
+const agentUsdc = await settled(() => balance(agent.address), (b) => b === usdc(10));
 assert(agentUsdc === usdc(10), `agent holds exactly 10 USDC (${w.secs.toFixed(1)}s proof)`);
-const agentGas = await pub.getBalance({ address: agent.address });
+const agentGas = await settled(() => pub.getBalance({ address: agent.address }), (g) => g >= parseEther('1'));
 assert(agentGas >= parseEther('1'), `agent holds ${Number(agentGas) / 1e18} native of gas (at least the 1 asked for)`);
 const tx = await pub.getTransaction({ hash: w.receipt.transactionHash });
 assert(tx.from.toLowerCase() === relayer.address.toLowerCase() && tx.to?.toLowerCase() === q1.router.toLowerCase(), 'the relayer submitted the spend to the router');
 const receipt = await pub.getTransactionReceipt({ hash: w.receipt.transactionHash });
-const relayerAfter = await pub.getBalance({ address: relayer.address });
+const relayerAfter = await settled(() => pub.getBalance({ address: relayer.address }), (a) => a >= relayerBefore);
 console.log(`   gas used ${receipt.gasUsed}; relayer balance ${relayerAfter >= relayerBefore ? '+' : '-'}${Number(relayerAfter > relayerBefore ? relayerAfter - relayerBefore : relayerBefore - relayerAfter) / 1e18}`);
 assert(relayerAfter >= relayerBefore, 'the relayer earned at least its gas back');
 
 console.log('agent sends 1 USDC with its own gas');
 await send(agent, { to: book.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [funder.address, usdc(1)] }) });
-assert((await balance(agent.address)) === agentUsdc - usdc(1), 'agent transfer landed');
+assert((await settled(() => balance(agent.address), (b) => b === agentUsdc - usdc(1))) === agentUsdc - usdc(1), 'agent transfer landed');
 
 console.log('private pay 40 to another MIST owner, paid by a fee withdrawal');
 const providerFile = new URL('../../.dev/e2e-provider.json', import.meta.url);
@@ -227,9 +227,10 @@ const [outUsdc, outGas] = await Promise.all([balance(out), pub.getBalance({ addr
 const q3 = await quote(out, '2');
 await recipient.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(40), withdrawTo: q3.router, txPayload: BigInt(q3.payload) });
 await saveWallet(recipient, providerStore);
-const got = (await balance(out)) - outUsdc;
-assert(got === usdc(40) - BigInt(q3.terms.swapToFeeAmount), `recipient got ${fmt(got)} of 40 USDC after the relay fee`);
-assert((await pub.getBalance({ address: out })) - outGas >= parseEther('2'), 'and at least 2 native of gas');
+const expected = usdc(40) - BigInt(q3.terms.swapToFeeAmount);
+const got = (await settled(() => balance(out), (b) => b - outUsdc === expected)) - outUsdc;
+assert(got === expected, `recipient got ${fmt(got)} of 40 USDC after the relay fee`);
+assert((await settled(() => pub.getBalance({ address: out }), (g) => g - outGas >= parseEther('2'))) - outGas >= parseEther('2'), 'and at least 2 native of gas');
 
 console.log('unpaid spends are refused');
 const stray = (input: bigint[]) => encodeFunctionData({ abi, functionName: 'handleZkp', args: [[0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], input as never, []] });
