@@ -1,5 +1,5 @@
 import { marketEnv } from '@/lib/server/env';
-import { HttpError, handle, json } from '@/lib/server/http';
+import { HttpError, handle, json, publicRead } from '@/lib/server/http';
 import { MarketIndexer } from '@/lib/server/services/market-indexer';
 import { intParam } from '@/lib/shared/market-jobs';
 
@@ -15,5 +15,5 @@ export const GET = handle(async (req: Request) => {
   const offset = intParam(q.get('offset'), 'offset', 0, 0, 1_000_000);
   if (typeof offset === 'object') throw new HttpError(400, offset.error);
   await MarketIndexer.fresh();
-  return json({ providers: MarketIndexer.providers(limit, offset) });
+  return json({ providers: MarketIndexer.providers(limit, offset) }, { headers: publicRead(10, 15) });
 });

@@ -99,7 +99,7 @@ export function HireService() {
 
 function HireModal({ service, onClose }: { service: ServiceView; onClose: () => void }) {
   const t = useToken();
-  const { config, publicClient, treasury, shielded, customerKey, api, runTask, task, error } = useMist();
+  const { config, publicClient, treasury, shielded, customerKey, keyStore, api, runTask, task, error } = useMist();
   const [brief, setBrief] = useState('');
   const [key, setKey] = useState<CustomerKey | null>(null);
   const [provider, setProvider] = useState<ProviderParty | null>(null);
@@ -111,13 +111,13 @@ function HireModal({ service, onClose }: { service: ServiceView; onClose: () => 
     if (!config.market) return setPrepError('The marketplace is not deployed on this chain.');
     let live = true;
     const resolve = (name: string) => api<{ mistReceive: MistReceive | null }>(`/api/ens/resolve/${encodeURIComponent(name)}`);
-    Promise.all([nextCustomerKey(customerKey, publicClient, config.book.token), providerParty(config.market, publicClient, service.provider, resolve)])
+    Promise.all([nextCustomerKey(customerKey, publicClient, config.book.token, keyStore), providerParty(config.market, publicClient, service.provider, resolve)])
       .then(([k, p]) => live && (setKey(k), setProvider(p)))
       .catch((e: Error) => live && setPrepError(e.message));
     return () => {
       live = false;
     };
-  }, [config, publicClient, customerKey, api, service.provider]);
+  }, [config, publicClient, customerKey, keyStore, api, service.provider]);
 
   const need = key ? fundingNeeded(service.price, key, config.customerGas) : null;
   const fee = useRelayQuote(key && need?.withdraw && !hired ? { recipient: key.account.address, gas: need.gas } : null);
@@ -143,7 +143,7 @@ function HireModal({ service, onClose }: { service: ServiceView; onClose: () => 
       }),
     );
     if (done) setHired(done);
-    else if (key) setKey(await nextCustomerKey(customerKey, publicClient, config.book.token).catch(() => key));
+    else if (key) setKey(await nextCustomerKey(customerKey, publicClient, config.book.token, keyStore).catch(() => key));
   };
 
   const hours = service.deliveryHours;

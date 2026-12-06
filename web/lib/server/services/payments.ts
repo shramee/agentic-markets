@@ -5,7 +5,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { rand } from '@mistcash/sdk';
 import { fromUnits } from '@/lib/shared/config';
 import { ownerName, seal, type NoteOpening } from '@/lib/shared/receive';
-import { balances, formatToken, parseToken, sendFrom, tokenInfo } from '../chain';
+import { balances, forgetBalances, formatToken, parseToken, sendFrom, tokenInfo } from '../chain';
 import { db, now, type AgentRow } from '../db';
 import { env } from '../env';
 import { agentClient, agentKey } from '../mist';
@@ -64,6 +64,7 @@ async function transferFrom(agent: AgentRow, to: string, amount: number): Promis
       data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(to), BigInt(amount)] }),
     }),
   );
+  forgetBalances(to);
   return sent.receipt.transactionHash;
 }
 

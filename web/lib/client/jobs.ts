@@ -7,12 +7,12 @@
 import { bytesToHex, createWalletClient, erc20Abi, http, type Hex, type PublicClient, type WalletClient } from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
-import { FUNDED_NONCE } from '@/lib/shared/customer-key';
 import { MAX_NOTE_BYTES, escrowAbi } from '@/lib/shared/market-escrow';
 import type { JobView } from '@/lib/shared/market-jobs';
 import { openDocument, sealAndStoreDocument, type DocumentKind, type JobDocumentView, type Party, type StoreDocumentRequest } from '@/lib/shared/market-documents';
 import { inboxKeys, type MistReceive } from '@/lib/shared/receive';
 import { sendAfterPrevious } from './chain';
+import { firstUnspentKey, type SpentStore } from './customer-keys';
 
 type Market = NonNullable<PublicConfig['market']>;
 
@@ -41,16 +41,15 @@ export interface CustomerJobs {
 
 /**
  * The Customer's keys that have funded a Job. Keys are derived in order, so
- * the first that has not sent its approve and fund ends the list.
+ * the first that has not sent its approve and fund ends the list; the keys
+ * before it are re-derived, with no chain read for the ones `store` remembers.
  */
-export async function spentKeys(keyOf: (index: number) => Hex, pub: PublicClient): Promise<SpentKey[]> {
-  const keys: SpentKey[] = [];
-  for (let index = 0; ; index++) {
+export async function spentKeys(keyOf: (index: number) => Hex, pub: PublicClient, store?: SpentStore): Promise<SpentKey[]> {
+  const { index: next } = await firstUnspentKey(keyOf, pub, store);
+  return Array.from({ length: next }, (_, index) => {
     const privateKey = keyOf(index);
-    const account = privateKeyToAccount(privateKey);
-    if ((await pub.getTransactionCount({ address: account.address })) < FUNDED_NONCE) return keys;
-    keys.push({ index, privateKey, account });
-  }
+    return { index, privateKey, account: privateKeyToAccount(privateKey) };
+  });
 }
 
 /**
@@ -62,13 +61,14 @@ export async function customerJobs(
   pub: PublicClient,
   keyOf: (index: number) => Hex,
   api: <T>(path: string) => Promise<T>,
+  store?: SpentStore,
 ): Promise<CustomerJobs> {
   if (!config.market) throw new Error('The marketplace is not deployed on this chain.');
-  const [keys, block] = await Promise.all([spentKeys(keyOf, pub), pub.getBlock()]);
+  const [keys, block] = await Promise.all([spentKeys(keyOf, pub, store), pub.getBlock()]);
   const perKey = await Promise.all(
     keys.map(async (key) => {
-      const { jobs } = await api<{ jobs: JobView[] }>(`/api/market/jobs?customer=${key.account.address}&limit=200`);
-      const [usdc, native] = await Promise.all([
+      const [{ jobs }, usdc, native] = await Promise.all([
+        api<{ jobs: JobView[] }>(`/api/market/jobs?customer=${key.account.address}&limit=200`),
         pub.readContract({ address: config.book.token, abi: erc20Abi, functionName: 'balanceOf', args: [key.account.address] }),
         pub.getBalance({ address: key.account.address }),
       ]);

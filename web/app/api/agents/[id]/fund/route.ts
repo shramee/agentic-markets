@@ -1,5 +1,5 @@
 import { isAddressEqual, parseEventLogs, erc20Abi, type Hex } from 'viem';
-import { mistChain } from '@/lib/server/chain';
+import { forgetBalances, mistChain } from '@/lib/server/chain';
 import { db } from '@/lib/server/db';
 import { env } from '@/lib/server/env';
 import { HttpError, body, handle, json, ownedAgent } from '@/lib/server/http';
@@ -18,5 +18,6 @@ export const POST = handle(async (req: Request, ctx: { params: Promise<{ id: str
     .reduce((s, l) => s + l.args.value, 0n);
   if (amount === 0n) throw new HttpError(400, 'That transaction paid this agent nothing.');
   AgentService.log(agent.id, 'fund', 'MIST treasury', Number(amount), txHash);
+  forgetBalances(agent.address);
   return json({ amount });
 });

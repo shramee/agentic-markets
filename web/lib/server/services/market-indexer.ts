@@ -17,6 +17,7 @@ import {
   type ReviewView,
 } from '../../shared/market-jobs';
 import { namehash } from '../../shared/names';
+import { cacheOf } from '../cache';
 import { db, type MarketJobRow, type MarketReputationRow } from '../db';
 import { marketEnv } from '../env';
 import { HttpError } from '../http';
@@ -191,6 +192,10 @@ export async function chainRead<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Chain reads a Provider's page repeats, shared for a few seconds. */
+const reputations = cacheOf<ReputationCounters>('market-reputation', 10_000);
+const accounts = cacheOf<Hex | null>('market-account', 10_000);
+
 const READY = 'market_index_ready';
 const RANGE_ERROR = /range|exceed|limit|too many|duration|timestamps/i;
 
@@ -331,14 +336,28 @@ export const MarketIndexer = {
     }
   },
 
-  /** The Escrow's Reputation counters for a Provider, read from chain now. */
-  async reputationOf(providerNamehash: Hex, chain: MarketChain = onChain()): Promise<ReputationView> {
-    return reputationView(await chainRead(() => chain.reputationOf(providerNamehash)));
+  /**
+   * The Escrow's Reputation counters for a Provider, read from chain. Reads
+   * from the app's own chain are shared for a few seconds.
+   */
+  async reputationOf(providerNamehash: Hex, chain?: MarketChain): Promise<ReputationView> {
+    const read = () => chainRead(() => (chain ?? onChain()).reputationOf(providerNamehash));
+    return reputationView(await (chain ? read() : reputations.get(providerNamehash.toLowerCase(), read)));
   },
 
-  /** The acting address the registry binds a Member name to, read from chain now. */
-  account(providerNamehash: Hex, chain: MarketChain = onChain()): Promise<Hex | null> {
-    return chainRead(() => chain.accountOf(providerNamehash));
+  /**
+   * The acting address the registry binds a Member name to, read from chain.
+   * Reads from the app's own chain are shared for a few seconds.
+   */
+  account(providerNamehash: Hex, chain?: MarketChain): Promise<Hex | null> {
+    const read = () => chainRead(() => (chain ?? onChain()).accountOf(providerNamehash));
+    return chain ? read() : accounts.get(providerNamehash.toLowerCase(), read);
+  },
+
+  /** Drops the cached chain reads for a Provider after the app wrote to its binding. */
+  forget(providerNamehash: Hex) {
+    reputations.delete(providerNamehash.toLowerCase());
+    accounts.delete(providerNamehash.toLowerCase());
   },
 
   /**

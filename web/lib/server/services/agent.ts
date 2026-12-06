@@ -7,7 +7,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { hostName, validLabel } from '@/lib/shared/names';
 import { encodeReceive, open, MIST_RECEIVE_KEY, type Envelope } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
-import { balances, formatToken, mistChain } from '../chain';
+import { balances, cachedBalances, forgetBalances, formatToken, mistChain } from '../chain';
 import { db, now, type AgentRow, type TxLogRow, type TxType } from '../db';
 import { env } from '../env';
 import { ME, agentClient, agentKey, agentReceive } from '../mist';
@@ -240,12 +240,13 @@ export const AgentService = {
       return { txHash: receipt.transactionHash, amount: received, quote };
     } finally {
       save();
+      forgetBalances(account.address);
     }
   },
 
   async view(agent: AgentRow): Promise<AgentView> {
     const synced = await AgentService.syncInbox(agent);
-    const [{ usdc, native }, shielded] = await Promise.all([balances(synced.address as Hex), AgentService.shieldedBalance(synced)]);
+    const [{ usdc, native }, shielded] = await Promise.all([cachedBalances(synced.address as Hex), AgentService.shieldedBalance(synced)]);
     return {
       id: synced.id,
       name: synced.name,

@@ -22,6 +22,7 @@ const chain = vi.hoisted(() => ({ sendFrom: vi.fn(), getBlock: vi.fn() }));
 vi.mock('../chain', () => ({
   sendFrom: chain.sendFrom,
   mistChain: () => ({ publicClient: { getBlock: chain.getBlock } }),
+  chainTime: async () => Number((await chain.getBlock()).timestamp),
   tokenInfo: async () => ({ decimals: 6, symbol: 'TestUSDC' }),
 }));
 vi.mock('../mist', async () => {

@@ -4,6 +4,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { CORE_ABI, type ChainAdapter, type SentTx } from '@mistcash/sdk';
 import { chainOf, fromUnits, toUnits, type TokenInfo } from '@/lib/shared/config';
 import { isSpend } from '@/lib/shared/relay';
+import { cacheOf } from './cache';
 import { env } from './env';
 
 export const coreAbi = parseAbi(CORE_ABI);
@@ -29,6 +30,14 @@ const queues = new Map<string, Promise<unknown>>();
 export function sendFrom(account: Account, tx: { to: Hex; data?: Hex; value?: bigint; gas?: bigint; gasPrice?: bigint }): Promise<SentTx> {
   const key = account.address.toLowerCase();
   const run = async (): Promise<SentTx> => {
+    try {
+      return await send();
+    } finally {
+      // The send moved the account's balances, so the next read of them is fresh.
+      forgetBalances(account.address);
+    }
+  };
+  const send = async (): Promise<SentTx> => {
     const { chain, publicClient } = mistChain();
     const wallet = createWalletClient({ chain, transport: http(env().rpcUrl), account });
     const hash = await wallet.sendTransaction(
@@ -102,4 +111,29 @@ export async function balances(address: Hex) {
     publicClient.getBalance({ address }),
   ]);
   return { usdc, native };
+}
+
+const balanceCache = cacheOf<{ usdc: bigint; native: bigint }>('balances', 5_000);
+
+/**
+ * `balances`, shared for a few seconds between requests. For displays: a write
+ * decides on `balances` itself, and every send from the address drops its entry.
+ */
+export function cachedBalances(address: Hex) {
+  return balanceCache.get(address.toLowerCase(), () => balances(address));
+}
+
+/** Drops an address's cached balances after a write that moved them. */
+export function forgetBalances(address: string) {
+  balanceCache.delete(address.toLowerCase());
+}
+
+const timeCache = cacheOf<number>('chain-time', 3_000);
+
+/**
+ * The latest block's time in unix seconds, shared for a few seconds. For
+ * displays: a write that checks the Escrow's windows reads the block itself.
+ */
+export function chainTime(): Promise<number> {
+  return timeCache.get('latest', async () => Number((await mistChain().publicClient.getBlock()).timestamp));
 }
