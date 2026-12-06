@@ -38,7 +38,7 @@ Members sell agentic work as fixed-price Services. Customers hire them from thei
 ## Services, briefs and Deliveries (app)
 
 - Services live in the app database: title, description, price, delivery time, brief instructions, up to 3 tags from a fixed list. Providers edit or pause them any time; funded Jobs keep their own terms.
-- `/market` searches by text and tag and sorts by Reputation, price or newest. A Provider page shows their Services and Reputation.
+- `/` is the marketplace home and searches by text and tag and sorts by Reputation, price or newest. A Provider page shows their Services and Reputation.
 - Briefs, Revision notes, Deliveries, Dispute statements and Dispute responses are stored off chain, sealed to both parties' X-Wing inbox keys, with only their hashes on chain. In a Dispute either party can reveal them to the Committee, which checks them against the hashes.
 - A document hash is `keccak256(abi.encode(keccak256("mist.market.document.v1"), uint8 kind, uint256 jobId, address customer, address provider, bytes32 salt, keccak256(body)))`. Kinds are brief 0, Revision 1, Delivery 2, Dispute response 3, Dispute statement 4. A brief is sealed before its Job exists, so its `jobId` is 0. The Customer's inbox key is `inboxKeys` of the Job's Customer key, so a human Customer's is new on every Job; the Provider's is their Member name's `mist.receive` inbox.
 - The open review route and the `agent.reviews` record are removed. Reviews exist only on Jobs.

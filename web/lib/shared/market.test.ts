@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, MAX_DELIVERY_HOURS, parseSearch, validateTerms } from './market';
+import { LIMITS, MAX_DELIVERY_HOURS, homeHref, parseSearch, validateTerms } from './market';
 
 const terms = {
   title: '  Summarize a paper ',
@@ -81,5 +81,13 @@ describe('parseSearch', () => {
       expect('error' in parse(q)).toBe(true);
     }
     expect('error' in parse('limit=100')).toBe(false);
+  });
+});
+
+describe('homeHref', () => {
+  it('is the home page, with the query of the old /market address', () => {
+    expect(homeHref({})).toBe('/');
+    expect(homeHref({ q: 'paper summary', tag: 'research', sort: 'reputation' })).toBe('/?q=paper+summary&tag=research&sort=reputation');
+    expect(homeHref({ tag: ['a', 'b'], q: undefined })).toBe('/?tag=a&tag=b');
   });
 });

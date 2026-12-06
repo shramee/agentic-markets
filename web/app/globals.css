@@ -133,8 +133,25 @@ pre,
   text-decoration: none;
 }
 
-.nav a:hover {
+.nav a:hover,
+.nav a[aria-current='page'] {
   color: var(--ink);
+}
+
+@media (max-width: 600px) {
+  .topbar .wrap {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  .nav {
+    margin-left: 0;
+    width: 100%;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
 }
 
 .section {
@@ -725,21 +742,6 @@ table.log td:last-child {
   font-size: 20px;
 }
 
-.hero-meta {
-  margin-top: 64px;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border: 1px solid var(--line);
-}
-
-.hero-meta > div {
-  padding: 16px 18px;
-}
-
-.hero-meta > div + div {
-  border-left: 1px solid var(--line);
-}
-
 .cards {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -781,87 +783,15 @@ table.log td:last-child {
   flex-wrap: wrap;
 }
 
-.arch {
-  margin-top: 48px;
-  border: 1px solid var(--line);
-}
-
-.arch svg {
-  display: block;
-  width: 100%;
-  height: auto;
-  padding: 24px;
-  border-bottom: 1px solid var(--line);
-}
-
-.arch-node {
-  cursor: pointer;
-  outline: none;
-}
-
-.arch-node:focus-visible rect {
-  stroke: var(--coral);
-}
-
-.arch-title {
-  font-family: var(--font-display);
-  font-weight: 600;
-  font-size: 16px;
-}
-
-.arch-sub {
-  font-size: 12px;
-  font-family: var(--font-mono);
-}
-
-.arch-chain {
-  font-size: 10.5px;
-  font-family: var(--font-mono);
-}
-
-.arch-hop {
-  font-size: 11px;
-  font-family: var(--font-display);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  fill: var(--coral);
-}
-
-.arch-detail {
-  display: grid;
-  grid-template-columns: 1.3fr 1fr;
-}
-
-.arch-detail > div {
-  padding: 28px;
-}
-
-.arch-detail h3 {
-  font-size: 26px;
-  margin-bottom: 10px;
-}
-
-.arch-detail p {
-  margin: 0;
-}
-
-.arch-callout {
-  border-left: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  background: var(--midnight-2);
-}
-
-.arch-callout p {
-  color: var(--ink-2);
-}
-
 .quick {
   display: grid;
   grid-template-columns: 1fr 1.2fr;
   gap: 48px;
   align-items: start;
+}
+
+.quick > * {
+  min-width: 0;
 }
 
 .quick ol {
@@ -895,6 +825,101 @@ table.log td:last-child {
   font-weight: 600;
 }
 
+/* The path of a private spend on the About page: five hops, and the one link the chain never shows. */
+.flow {
+  margin: 48px 0 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0 28px;
+}
+
+.flow-gap {
+  grid-column: 1 / -1;
+  width: 60%;
+  margin-left: 10%;
+  margin-bottom: 14px;
+  height: 36px;
+  border: 1px dashed var(--coral);
+  border-bottom: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.flow-gap span {
+  align-self: flex-start;
+  transform: translateY(-50%);
+  background: var(--midnight);
+  padding: 0 12px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--coral);
+}
+
+.flow-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px;
+  border: 1px solid var(--line-2);
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.flow-step.private {
+  border-color: var(--azure);
+  background: var(--midnight-2);
+}
+
+.flow-step strong {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.flow-num {
+  font-family: var(--font-mono);
+  color: var(--coral);
+  font-size: 12px;
+}
+
+.flow-step + .flow-step::before {
+  content: '→';
+  position: absolute;
+  left: -22px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-3);
+}
+
+@media (max-width: 860px) {
+  .flow {
+    grid-template-columns: 1fr;
+    gap: 28px 0;
+  }
+  .flow-gap {
+    width: auto;
+    margin: 0;
+    height: auto;
+    border: 1px dashed var(--coral);
+    padding: 10px 12px;
+  }
+  .flow-gap span {
+    transform: none;
+    padding: 0;
+    background: none;
+  }
+  .flow-step + .flow-step::before {
+    content: '↓';
+    left: 50%;
+    top: -24px;
+    transform: translateX(-50%);
+  }
+}
+
 .footer {
   padding: 40px 0;
   color: var(--ink-3);
@@ -903,17 +928,10 @@ table.log td:last-child {
 
 @media (max-width: 860px) {
   .cards,
-  .quick,
-  .arch-detail,
-  .hero-meta {
+  .quick {
     grid-template-columns: 1fr;
   }
-  .card + .card,
-  .hero-meta > div + div {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-  .arch-callout {
+  .card + .card {
     border-left: 0;
     border-top: 1px solid var(--line);
   }

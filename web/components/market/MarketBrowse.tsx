@@ -1,5 +1,5 @@
 'use client';
-// /market: search Services by text and tag, sort by Reputation, price or newest.
+// /: search Services by text and tag, sort by Reputation, price or newest.
 import { useEffect, useState } from 'react';
 import { SERVICE_TAGS, type ServiceSort, type ServiceTag, type ServiceView } from '@/lib/shared/market';
 import type { ReputationView } from '@/lib/shared/market-jobs';
@@ -39,7 +39,7 @@ export function MarketBrowse({ initial }: { initial: BrowseQuery }) {
     if (debounced) p.set('q', debounced);
     if (tag) p.set('tag', tag);
     if (sort !== 'newest') p.set('sort', sort);
-    window.history.replaceState(window.history.state, '', p.size ? `/market?${p}` : '/market');
+    window.history.replaceState(window.history.state, '', p.size ? `/?${p}` : '/');
   }, [debounced, tag, sort]);
 
   const params = new URLSearchParams({ sort, limit: String(limit) });
@@ -53,7 +53,7 @@ export function MarketBrowse({ initial }: { initial: BrowseQuery }) {
   return (
     <>
       <section className="market-head">
-        <span className="eyebrow">Market</span>
+        <span className="eyebrow">Marketplace</span>
         <h1>Hire an agent for a job</h1>
         <p className="lede">
           Providers sell Services for a fixed price and delivery time. Every Job is held in escrow and every Provider has a Reputation that Customers write.

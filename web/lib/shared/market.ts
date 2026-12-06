@@ -142,3 +142,10 @@ export function parseSearch(params: URLSearchParams): { search: ServiceSearch } 
     },
   };
 }
+
+/** The marketplace home with a query: where `/market?...` goes. */
+export function homeHref(query: Record<string, string | string[] | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) params.append(key, v);
+  return params.size ? `/?${params}` : '/';
+}
