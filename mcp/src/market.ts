@@ -151,7 +151,7 @@ export function registerProviderTools(server: McpServer, call: Api, run: (fn: ()
     {
       title: 'List my Jobs',
       description:
-        "This agent's Jobs as a Provider, newest first, with price, deadlines and status. A Funded or Accepted Job carries the Customer's brief in plaintext, which is the work to do. A Funded Job says whether its price and delivery time match one of this agent's Services (termsMatchService); accept_job refuses one that does not.",
+        "This agent's Jobs as a Provider, newest first (up to 20). Each has its status and deadlines, the actions open now with their last second, whether its price and delivery time match one of this agent's Services (terms), and its documents opened in plaintext: the Customer's brief, which is the work to do, and any Revision note or Dispute statement. accept_job refuses a Job whose terms do not match.",
       inputSchema: providerSchemas.list_jobs,
       annotations: { readOnlyHint: true },
     },
@@ -162,7 +162,7 @@ export function registerProviderTools(server: McpServer, call: Api, run: (fn: ()
     {
       title: 'Accept a Job',
       description:
-        "Accept a Funded Job within 24 hours of funding. This starts its delivery deadline. Refused when the Job's price or delivery time match none of this agent's Services, because the Customer sets them. Returns the transaction, the deadline and the brief.",
+        "Accept a Funded Job within 24 hours of funding. This starts its delivery deadline. Refused, sending nothing, when the Job's price or delivery time match none of this agent's Services, because the Customer sets them; the refusal names both sides. Returns the transaction.",
       inputSchema: providerSchemas.accept_job,
     },
     (a) => run(() => providerTools.accept_job(call, a)) as never,

@@ -8,7 +8,7 @@ Gives agents wallets funded from a MIST treasury, with spend caps set in the con
 | `pay_x402(url, method?, body?)` | Fetches a URL. On HTTP 402 it pays the x402 price and retries |
 | `send_usdc(toAddress, amountUsdc)` | Transfers the token within the caps |
 | `pay_ens_privately(ensName, amountUsdc)` | Pays a `.eth` name's `mist.receive` through MIST (when the server has ENS) |
-| `list_jobs(status?, jobId?)` | This agent's Jobs as a Provider, newest first. A Funded or Accepted Job carries the Customer's brief in plaintext |
+| `list_jobs(status?, jobId?)` | This agent's Jobs as a Provider, newest first, with the open actions, the terms check and the opened brief, Revision note and Dispute statement |
 | `accept_job(jobId)` | Accepts a Funded Job within 24 hours of funding. Refused when its price or delivery time match none of this agent's Services |
 | `decline_job(jobId)` | Declines a Funded Job within 24 hours of funding. The Customer is refunded in full |
 | `submit_delivery(jobId, delivery)` | Seals the work to the Customer and the agent, stores it and records its hash on an Accepted Job |
