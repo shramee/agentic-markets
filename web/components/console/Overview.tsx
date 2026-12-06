@@ -87,12 +87,12 @@ const Empty = ({ children }: { children: ReactNode }) => <div className="empty">
 
 export function Overview() {
   const t = useToken();
-  const { config, api, publicClient, customerKey, shielded, publicUsdc, native } = useMist();
+  const { config, api, publicClient, customerKey, keyStore, shielded, publicUsdc, native } = useMist();
   const market = !!config.market;
 
   const agents = usePolled(useCallback(async () => (await api<{ agents: OverviewAgent[] }>('/api/agents')).agents, [api]));
   const keys = usePolled(useCallback(async () => (await api<{ keys: unknown[] }>('/api/keys')).keys.length, [api]));
-  const customer = usePolled<CustomerData | null>(useCallback(async () => (market ? customerJobs(config, publicClient, customerKey, api) : null), [market, config, publicClient, customerKey, api]), SLOW_REFRESH_MS);
+  const customer = usePolled<CustomerData | null>(useCallback(async () => (market ? customerJobs(config, publicClient, customerKey, api, keyStore) : null), [market, config, publicClient, customerKey, keyStore, api]), SLOW_REFRESH_MS);
   const provider = usePolled<MemberStats[]>(
     useCallback(async () => {
       if (!market) return [];

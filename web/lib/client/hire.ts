@@ -7,8 +7,9 @@
 import { bytesToHex, createWalletClient, erc20Abi, http, isAddressEqual, zeroAddress, type Address, type Hex, type PublicClient } from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
-import { FUNDED_NONCE, fundingNeeded } from '@/lib/shared/customer-key';
+import { fundingNeeded } from '@/lib/shared/customer-key';
 import { sendAfterPrevious } from './chain';
+import { firstUnspentKey, type SpentStore } from './customer-keys';
 import { escrowAbi, fundedJob, jobTerms, registryAbi, type FundedJob } from '@/lib/shared/market-escrow';
 import { sealAndStoreDocument, type Party, type StoreDocumentRequest } from '@/lib/shared/market-documents';
 import type { ServiceView } from '@/lib/shared/market';
@@ -32,22 +33,20 @@ export interface CustomerKey {
 
 /**
  * The first of the Customer's keys that has not funded a Job. Keys are
- * derived in order, so every earlier key is spent. A key part way through a
+ * derived in order, so every earlier key is spent (`store` remembers how many,
+ * so only the keys after them are checked). A key part way through a
  * hire (funded, or approved but not funded) is returned with its balances, so
  * the next hire picks up from there.
  */
-export async function nextCustomerKey(keyOf: (index: number) => Hex, pub: PublicClient, token: Address): Promise<CustomerKey> {
-  for (let index = 0; ; index++) {
-    const privateKey = keyOf(index);
-    const account = privateKeyToAccount(privateKey);
-    const nonce = await pub.getTransactionCount({ address: account.address });
-    if (nonce >= FUNDED_NONCE) continue;
-    const [usdc, native] = await Promise.all([
-      pub.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account.address] }),
-      pub.getBalance({ address: account.address }),
-    ]);
-    return { index, account, privateKey, nonce, usdc, native };
-  }
+export async function nextCustomerKey(keyOf: (index: number) => Hex, pub: PublicClient, token: Address, store?: SpentStore): Promise<CustomerKey> {
+  const { index, nonce } = await firstUnspentKey(keyOf, pub, store);
+  const privateKey = keyOf(index);
+  const account = privateKeyToAccount(privateKey);
+  const [usdc, native] = await Promise.all([
+    pub.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account.address] }),
+    pub.getBalance({ address: account.address }),
+  ]);
+  return { index, account, privateKey, nonce, usdc, native };
 }
 
 /** Who the brief is sealed to on the Provider's side. */

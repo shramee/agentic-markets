@@ -9,7 +9,7 @@ import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { CORE_ABI, type ChainAdapter } from '@mistcash/sdk';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
 import { sendAfterPrevious } from './chain';
-import { nextCustomerKey } from './hire';
+import { firstUnspentKey, type SpentStore } from './customer-keys';
 import type { MistTreasuryService } from './treasury';
 
 const coreAbi = parseAbi(CORE_ABI);
@@ -38,8 +38,8 @@ export interface Shielded {
  * hires use the first unspent one, so the spent keys are exactly those before
  * the next hire's key.
  */
-export async function spentKeysHolding(keyOf: (index: number) => Hex, pub: PublicClient, token: Address): Promise<HeldKey[]> {
-  const { index: next } = await nextCustomerKey(keyOf, pub, token);
+export async function spentKeysHolding(keyOf: (index: number) => Hex, pub: PublicClient, token: Address, store?: SpentStore): Promise<HeldKey[]> {
+  const { index: next } = await firstUnspentKey(keyOf, pub, store);
   const held = await Promise.all(
     Array.from({ length: next }, async (_, index) => {
       const account = privateKeyToAccount(keyOf(index));

@@ -17,6 +17,7 @@ import type { RelayQuote } from '@/lib/shared/relay';
 import { browserChain, quoteRelay, type QuoteFor, type WalletStatus } from './chain';
 import { consoleKey, memberAddress, memberKey, mistSecret } from './identity';
 import { getProver } from './prover';
+import type { SpentStore } from './customer-keys';
 import { loadWallet, localStore, saveWallet } from './storage';
 import { ME, MistTreasuryService } from './treasury';
 
@@ -71,6 +72,8 @@ export interface MistState {
   checkInbox: () => Promise<number>;
   /** The private key of this identity's `index`th one-time Customer key. */
   customerKey: (index: number) => Hex;
+  /** Remembers the highest spent Customer key index in this browser, per Treasury owner and chain; set once unlocked. */
+  keyStore?: SpentStore;
   /** The Member key and the Treasury inbox keys a human Provider signs and opens documents with. */
   memberSigner: () => { memberKey: Hex; inbox: ReturnType<typeof inboxKeys> };
   /** Run `fn` as a task with these stages; `step(label)` moves to a stage. */
@@ -364,6 +367,7 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       claimMemberName,
       checkInbox,
       customerKey,
+      keyStore: session?.store,
       memberSigner,
       runTask,
       api,

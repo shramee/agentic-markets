@@ -42,7 +42,7 @@ const STATUS_TAG: Record<JobStatus, string> = {
 
 export function CustomerJobs() {
   const t = useToken();
-  const { config, publicClient, customerKey, api, task } = useMist();
+  const { config, publicClient, customerKey, keyStore, api, task } = useMist();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<bigint | null>(null);
@@ -51,12 +51,12 @@ export function CustomerJobs() {
 
   const load = useCallback(async () => {
     try {
-      setLoaded(await customerJobs(config, publicClient, customerKey, api));
+      setLoaded(await customerJobs(config, publicClient, customerKey, api, keyStore));
       setLoadError(null);
     } catch (e) {
       setLoadError((e as Error).message);
     }
-  }, [config, publicClient, customerKey, api]);
+  }, [config, publicClient, customerKey, keyStore, api]);
 
   // Read on mount and whenever a console task ends: a hire adds a Job and an action changes one.
   useEffect(() => {
@@ -67,12 +67,12 @@ export function CustomerJobs() {
     if (!watch || task) return;
     let tries = 0;
     const timer = setInterval(async () => {
-      const fresh = await customerJobs(config, publicClient, customerKey, api).catch(() => null);
+      const fresh = await customerJobs(config, publicClient, customerKey, api, keyStore).catch(() => null);
       if (fresh) setLoaded(fresh);
       if ((fresh && stateOf(fresh.jobs.find((j) => j.id === watch.id)?.job) !== watch.from) || ++tries >= 15) setWatch(null);
     }, 2000);
     return () => clearInterval(timer);
-  }, [watch, task, config, publicClient, customerKey, api]);
+  }, [watch, task, config, publicClient, customerKey, keyStore, api]);
 
   const opened = loaded?.jobs.find((j) => j.id === open) ?? null;
   return (

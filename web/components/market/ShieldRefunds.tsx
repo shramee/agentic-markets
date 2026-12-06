@@ -10,19 +10,19 @@ import { shieldKeys, shieldStage, spentKeysHolding, type HeldKey, type Shielded 
 
 export function ShieldRefunds() {
   const t = useToken();
-  const { config, publicClient, treasury, customerKey, runTask, task } = useMist();
+  const { config, publicClient, treasury, customerKey, keyStore, runTask, task } = useMist();
   const [held, setHeld] = useState<HeldKey[] | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [results, setResults] = useState<Shielded[]>([]);
 
   const scan = useCallback(async () => {
     try {
-      setHeld(await spentKeysHolding(customerKey, publicClient, config.book.token));
+      setHeld(await spentKeysHolding(customerKey, publicClient, config.book.token, keyStore));
       setScanError(null);
     } catch (e) {
       setScanError((e as Error).message);
     }
-  }, [customerKey, publicClient, config.book.token]);
+  }, [customerKey, keyStore, publicClient, config.book.token]);
 
   // Scan on mount and after every task, so a refund shows once the Escrow pays it.
   const running = useRef(false);
