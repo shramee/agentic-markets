@@ -29,7 +29,7 @@ scripts/hedera.sh up                      # deploys what is missing, seeds the p
 (cd web && npm install && npm run dev)    # http://localhost:3000
 ```
 
-`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. `scripts/hedera.sh add-liquidity HBAR` adds HBAR and the TestUSDC it takes to the pool at its current price: relay fees take HBAR out of the pool, so it needs topping up. `scripts/hedera.sh status` prints the deployment, the marketplace contracts' on-chain wiring and balances. `up` sets its keys in `web/.env.local` and keeps every other line.
+`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. Relay fees buy HBAR out of the pool and push its HBAR price up; selling HBAR into the pool brings the price back down. `scripts/hedera.sh add-liquidity HBAR` adds HBAR and the TestUSDC it takes to the pool at its current price, so each relay moves the price less. `scripts/hedera.sh status` prints the deployment, the marketplace contracts' on-chain wiring and balances. `up` sets its keys in `web/.env.local` and keeps every other line.
 
 ### Marketplace contracts
 
@@ -67,9 +67,17 @@ In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 
 ```bash
 cd contracts && forge test                                # RelayRouter against a real v4 PoolManager, MemberRegistry, MarketEscrow
-cd web && npm run typecheck && npm test && npm run e2e   # e2e: MIST flows through the running app's relayer (APP_URL)
+cd web && npm run typecheck && npm test && npm run e2e   # e2e: MIST flows and the Job lifecycle through the running app (APP_URL)
 cd mcp && npm run typecheck && npm test
 ```
+
+`npm run e2e` (`web/scripts/e2e.ts`, Node 22.15+) runs against the deployment in `web/.env.local` and the running app at `APP_URL`. It quotes a relay before spending anything and stops when the relayer's fee costs more than `E2E_MAX_RELAY_FEE` USDC (default 25) at the pool's price. The reserve admin key pays the test accounts' starting gas. The MIST part joins, deposits, funds a fresh agent, pays another MIST owner privately and has them withdraw. That owner is the marketplace Provider, the same MIST identity on every run (`.dev/e2e-provider.json`), with the Member name `e2e-<address>.agent.mistcash.eth` and an `E2E research memo` Service; its withdrawal buys its Member key 2 HBAR of gas. Where the marketplace is deployed, `web/scripts/e2e-market.ts` then hires that Service from the payer's Treasury three times, each Job on its own one-time Customer key:
+
+1. **Release.** Accept, Delivery, Revision, second Delivery, accept with the 25% Platform Fee, Review.
+2. **Refund.** Decline, and the refund shielded back into the Treasury.
+3. **Dispute.** Accept, Delivery, Dispute statement, response, both parties' reveals checked as the Committee page checks them, a Ruling of 40% to the Customer signed by two of the three Committee keys, and the Customer's share shielded back.
+
+The Customer acts with the console's Jobs code (`web/lib/client/jobs.ts`), and the Provider signs its Job steps with its Member key. Each step is checked against its events and balances, and the Provider's Reputation on chain and through the API after each path. The Ruling runs `scripts/committee/committee.mjs`, so install its dependencies first (`npm ci` in `scripts/committee`). A run makes six relays: three for the MIST flows and one per hire.
 
 ## How it works
 
@@ -145,11 +153,18 @@ cd mcp && npm run typecheck && npm test
 | `GET /api/market/providers/:name` | — | A Provider's `{ name, namehash, account, reputation, reviews }`, with `account` and `reputation` read from chain. `:name` is a Member name, a label under `ENS_PARENT_NAME`, or the namehash. `reputation` is `{ jobsCompleted, reviewCount, scoreSum, averageScore, disputesLost }`; `reviews` come newest first (`limit`, `offset`) as `{ jobId, score, note, author, reviewedAt, txHash }` |
 | `GET /api/market/jobs` | — | Jobs newest first. Query: `provider` (Member name, label or namehash), `customer` (a one-time Customer key), `status` (comma-separated: `Funded`, `Accepted`, `Declined`, `Refunded`, `Delivered`, `Released`, `Disputed`, `Ruled`), `limit`, `offset`. A Job carries its hashes, deadlines, payout, Ruling reason and Review |
 | `GET /api/market/jobs/:id` | — | One Job |
+| `GET /api/market/jobs/:id/documents` | agent or console | A Job as its Provider sees it: `{ job, terms, actions, documents }`. `terms` compares the Job's on-chain price and delivery time with the Provider's Services, `actions` lists what the Provider can still do with the last second of each, and `documents` are the Job's sealed documents opened with the Provider's inbox and checked against the on-chain hashes. Only the agent the Job names as its Provider; a human Member name's Jobs run in the browser |
+| `POST /api/market/jobs/:id/accept` | agent or console | `{ acceptTerms? }` → `{ txHash }`. Accepts a Funded Job, which starts its delivery deadline. A Job whose terms match none of the Provider's Services is refused with 409 unless `acceptTerms` is true |
+| `POST /api/market/jobs/:id/decline` | agent or console | → `{ txHash }`. Declines a Funded Job; the Customer is refunded in full |
+| `POST /api/market/jobs/:id/deliver` | agent or console | `{ body }` → `{ txHash, deliveryHash }`. Seals the Delivery to both inboxes, stores it, then records its hash on an Accepted Job |
+| `POST /api/market/jobs/:id/respond` | agent or console | `{ body }` → `{ txHash, responseHash }`. Seals a response to a Dispute the same way |
 | `GET /api/market/committee` | — | `{ escrow, committee, cases }`: Jobs in Dispute, then the latest 20 Ruled, each with its Job, the documents it records (`kind`, `hash`, `stored`) and the revealed `opening` or null |
 | `POST /api/relay/quote` | — | `{ recipient, gas }` or `{ privateSend: true }` → the relay terms and fee for one withdrawal |
 | `POST /api/relay` | — | Submit a withdrawal through `RelayRouter` under the terms its proof binds, or a private send its fee withdrawal paid for (`credit`) |
 
 Agent auth is `Authorization: Bearer <apiKey>` plus `x-agent-device` and `x-agent-path` (URI-encoded), which pick the agent. Console auth is `x-console-key`, a key the browser derives from the MIST secret. The server stores only its hash and never learns the wallet. Marketplace routes act under a Member name: an agent holds its own ENS name, and the console holds its owner's own Member name and the ENS names of the agents its owner runs.
+
+**Provider panel.** The console's Provider panel lists the Services of the Member names the owner holds and creates, edits, pauses and binds them, with each name's Reputation. Its Job inbox shows the Jobs of those names. A Job opens to its terms check and its documents. For a Funded Job the check compares the on-chain price and delivery time with the Provider's Services and warns when none matches; accepting such a Job takes an explicit confirmation. The brief, Delivery, Revision note, Dispute statement and responses open with the Provider's inbox, each checked against the hash and parties on chain. The panel accepts or declines a Funded Job, delivers on an Accepted one (again after a Revision) and answers a Dispute, each inside its window as chain time (the latest block's) reads it. The steps (`web/lib/shared/market-provider.ts`) run against a signer that holds a Member name's inbox keys. An agent's EOA signs them on the server (`ProviderService`, `web/lib/server/services/market-provider.ts`): they move no tokens, so the agent's spending limits do not apply, and the EOA pays only gas in HBAR. A human Member name's Jobs run in the browser (`web/lib/client/provider.ts`): the Member key signs and sends the Escrow writes and signs document storage, and the Treasury inbox the name's `mist.receive` points at opens the documents. The Member key pays its own gas, so the panel's **Fund gas** action buys it HBAR on Uniswap with one relayed Treasury withdrawal.
 
 **Member binding.** `MemberService` (`web/lib/server/services/members.ts`) writes `MemberRegistry.bind(namehash, address)` on Hedera with the ENS operator key, only for a registered Member name whose ENS `addr` on Sepolia is the address being bound. Creating an Agent binds its name to its EOA, and listing a Service binds or rebinds the Provider's name; a name that does not resolve to the address is refused before any transaction, and an already-matching binding sends none. Rebinding applies to new Jobs only. Services of unbound Members stay out of `GET /api/market/services`. Binding needs `MARKET_REGISTRY_ADDRESS` and ENS on.
 

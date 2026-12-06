@@ -1,184 +1,107 @@
-// ProviderJobs: a Provider Agent works its Jobs. The Agent's EOA signs the
-// Escrow calls (accept, decline, deliver) like any payment it makes, and its
-// inbox key opens the briefs sealed to it. A Delivery is sealed to the
-// Customer's inbox, recorded with the Job's brief, and to the Agent's own.
+// ProviderService: an Agent runs a Job as its Provider. The app server holds
+// the Agent's key, so it opens the sealed documents with the Agent's inbox and
+// signs the Escrow writes and document storage with its EOA. The steps
+// themselves are `lib/shared/market-provider`, which a human Provider's
+// browser runs with a Member key.
 import 'server-only';
-import { bytesToHex, decodeEventLog, encodeFunctionData, getAddress, isAddressEqual, type Hex } from 'viem';
+import { encodeFunctionData } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { fromUnits } from '@/lib/shared/config';
-import { MAX_BODY_BYTES, openDocument, sealDocument, storeMessage, storeRequest } from '../../shared/market-documents';
 import { escrowAbi } from '../../shared/market-escrow';
-import type { JobStatus, JobView } from '../../shared/market-jobs';
-import { jobStatusName, providerEscrowAbi, termsMatch, termsMismatch, type OnChainJob } from '../../shared/market-provider';
+import type { JobView } from '../../shared/market-jobs';
+import {
+  ProviderError,
+  acceptJob,
+  checkTerms,
+  declineJob,
+  deliverJob,
+  viewJob,
+  respondToDispute,
+  type DocumentStore,
+  type ProviderJob,
+  type ProviderSigner,
+  type TermsCheck,
+} from '../../shared/market-provider';
 import { inboxKeys } from '../../shared/receive';
-import { namehash } from '../../shared/names';
-import type { AgentRow } from '../db';
 import { mistChain, sendFrom, tokenInfo } from '../chain';
+import type { AgentRow } from '../db';
 import { marketEnv } from '../env';
 import { agentKey } from '../mist';
-import { MarketError, MarketService } from './market';
 import { MarketDocuments } from './market-documents';
 import { MarketIndexer } from './market-indexer';
+import { MarketService } from './market';
 import { withGas } from './payments';
+import { fromUnits } from '../../shared/config';
 
-/** A Job as a Provider sees it: the indexed Job, its price in tokens, and the brief to work from. */
-export interface ProviderJob extends JobView {
-  priceTokens: string;
-  /** The brief's plaintext, opened with the Agent's inbox key; null when it is not stored, not sealed to this Agent, or does not match the Job's hash. Listed for Funded and Accepted Jobs. */
-  brief: string | null;
-  /** Funded Jobs only: whether the Job's price and delivery time match one of the Agent's Services. Accept refuses a Job that does not. */
-  termsMatchService: boolean | null;
+/** The Agent as a Provider: its EOA signs, its key seeds the inbox. Escrow writes spend no tokens, only gas, so no spending cap applies. */
+export function agentSigner(agent: Pick<AgentRow, 'encrypted_private_key'>): ProviderSigner {
+  const key = agentKey(agent);
+  const account = privateKeyToAccount(key);
+  return {
+    address: account.address,
+    inbox: inboxKeys(key),
+    signMessage: (message) => account.signMessage({ message }),
+    writeEscrow: async (functionName, args) => {
+      const { receipt } = await withGas(() =>
+        sendFrom(account, { to: marketEnv().escrow, data: encodeFunctionData({ abi: escrowAbi, functionName, args: args as never }) }),
+      );
+      return receipt.transactionHash;
+    },
+  };
 }
 
-const parseId = (id: unknown): bigint => {
-  const s = String(id ?? '');
-  if (!/^[1-9][0-9]{0,15}$/.test(s)) throw new MarketError(400, 'jobId is a Job number such as 3.');
-  return BigInt(s);
+const documents: DocumentStore = {
+  get: async (hash) => MarketDocuments.get(hash) ?? null,
+  store: (request) => MarketDocuments.store({ ...request }),
 };
 
-function context(agent: AgentRow) {
-  if (!agent.ens_subname) throw new MarketError(403, 'This agent has no Member name, so it takes no Jobs.');
-  return { name: agent.ens_subname, escrow: marketEnv().escrow, account: privateKeyToAccount(agentKey(agent)), pub: mistChain().publicClient };
-}
-type Ctx = ReturnType<typeof context>;
-
-/** The Job as the Escrow stores it, which must name this Agent's EOA as its Provider. */
-async function ownJob({ escrow, pub }: Ctx, agent: AgentRow, id: bigint): Promise<OnChainJob> {
-  const job = await pub.readContract({ address: escrow, abi: providerEscrowAbi, functionName: 'getJob', args: [id] });
-  if (job.status === 0) throw new MarketError(404, `No Job #${id}.`);
-  if (!isAddressEqual(job.provider, agent.address as Hex)) throw new MarketError(403, `Job #${id} is another Provider's: it names ${job.provider}.`);
+/** The Job, read after the index has caught up with the chain. */
+async function jobOf(id: string): Promise<JobView> {
+  marketEnv();
+  await MarketIndexer.fresh(0);
+  const job = MarketIndexer.job(id);
+  if (!job) throw new ProviderError(404, 'No such Job.');
   return job;
 }
 
-const mustBe = (job: OnChainJob, id: bigint, status: 'Funded' | 'Accepted', verb: string) => {
-  if (jobStatusName(job.status) !== status) throw new MarketError(409, `Job #${id} is ${jobStatusName(job.status)}; only a ${status} Job can be ${verb}.`);
-};
+/** The Agent's Services, paused ones included. */
+const servicesOf = (agent: { ens_subname: string }) => MarketService.list({ words: [], provider: agent.ens_subname, sort: 'newest', limit: 100, offset: 0 }, true);
 
-/** A Funded Job of this Agent still inside its accept window. */
-async function fundedJob(c: Ctx, agent: AgentRow, id: bigint, verb: string): Promise<OnChainJob> {
-  const job = await ownJob(c, agent, id);
-  mustBe(job, id, 'Funded', verb);
-  const by = await c.pub.readContract({ address: c.escrow, abi: providerEscrowAbi, functionName: 'acceptBy', args: [id] });
-  if ((await chainTime(c)) > by) throw new MarketError(409, `Job #${id}'s accept window closed at ${new Date(Number(by) * 1000).toISOString()}.`);
-  return job;
-}
-
-async function chainTime({ pub }: Ctx): Promise<bigint> {
-  return (await pub.getBlock()).timestamp;
-}
-
-/** The brief's plaintext, or null. Checked against the Job's hash and parties. */
-async function openBrief(agent: AgentRow, job: Pick<OnChainJob, 'briefHash' | 'customer' | 'provider'>): Promise<string | null> {
-  const doc = MarketDocuments.get(job.briefHash);
-  if (!doc || doc.kind !== 'brief') return null;
-  const opening = await openDocument(inboxKeys(agentKey(agent)).secretKey, doc.envelopes.provider, 'brief', job.briefHash);
-  if (!opening || !isAddressEqual(opening.customer, job.customer) || !isAddressEqual(opening.provider, job.provider)) return null;
-  return opening.body;
-}
-
-/** The Agent's Services, paused ones included: a Job keeps the terms it was funded with. */
-const ownServices = (name: string) => MarketService.list({ provider: name, words: [], sort: 'newest', limit: 200, offset: 0 }, true);
-
-const priceText = async () => {
+/** How the Job's on-chain price and delivery time compare with the Agent's Services. */
+async function termsOf(agent: AgentRow & { ens_subname: string }, job: JobView): Promise<TermsCheck> {
   const { decimals, symbol } = await tokenInfo();
-  return (price: bigint) => `${fromUnits(price, decimals)} ${symbol}`;
-};
+  return checkTerms(job, servicesOf(agent), (u) => `${fromUnits(u, decimals)} ${symbol}`);
+}
 
-export const ProviderJobs = {
-  /**
-   * The Agent's Jobs from the index, newest first. `jobId` returns that Job
-   * alone. Funded and Accepted Jobs carry the opened brief.
-   */
-  async list(agent: AgentRow, opts: { statuses?: JobStatus[]; jobId?: unknown; limit?: number } = {}): Promise<ProviderJob[]> {
-    const c = context(agent);
-    await MarketIndexer.fresh();
-    let jobs: JobView[];
-    if (opts.jobId !== undefined && opts.jobId !== null && opts.jobId !== '') {
-      const one = MarketIndexer.job(parseId(opts.jobId).toString());
-      if (!one || one.providerNamehash.toLowerCase() !== namehash(c.name).toLowerCase()) throw new MarketError(404, `${c.name} has no Job #${opts.jobId}.`);
-      jobs = [one];
-    } else {
-      jobs = MarketIndexer.jobs({ provider: namehash(c.name), statuses: opts.statuses ?? [], limit: opts.limit ?? 50, offset: 0 });
-    }
-    const services = ownServices(c.name);
-    const text = await priceText();
-    return Promise.all(
-      jobs.map(async (j) => {
-        const open = j.status === 'Funded' || j.status === 'Accepted';
-        const terms = { price: BigInt(j.price), deliveryTime: BigInt(j.deliveryTime) };
-        return {
-          ...j,
-          priceTokens: text(terms.price),
-          brief: open ? await openBrief(agent, { briefHash: j.briefHash, customer: j.customer, provider: j.provider }) : null,
-          termsMatchService: j.status === 'Funded' ? termsMatch(terms, services) : null,
-        };
-      }),
-    );
+type Provider = AgentRow & { ens_subname: string };
+
+/** The latest block's time in unix seconds: the clock the Escrow's windows run on. */
+const chainNow = async () => Number((await mistChain().publicClient.getBlock()).timestamp);
+
+export const ProviderService = {
+  /** The Job, read after the index has caught up with the chain. */
+  job: jobOf,
+
+  /** The Job as its Provider sees it: terms check, open actions and the documents opened with the Agent's inbox. */
+  async view(agent: Provider, job: JobView): Promise<ProviderJob> {
+    const { decimals, symbol } = await tokenInfo();
+    return viewJob({
+      signer: agentSigner(agent),
+      store: documents,
+      job,
+      services: servicesOf(agent),
+      format: (u) => `${fromUnits(u, decimals)} ${symbol}`,
+      at: await chainNow(),
+    });
   },
 
-  /**
-   * Accept a Funded Job inside its accept window, which starts the delivery
-   * deadline. Refused when the Job's price or delivery time match none of the
-   * Agent's Services: the Escrow takes the terms from the Customer.
-   */
-  async accept(agent: AgentRow, jobId: unknown) {
-    const c = context(agent);
-    const id = parseId(jobId);
-    const job = await fundedJob(c, agent, id, 'accepted');
-    const mismatch = termsMismatch(job, ownServices(c.name), await priceText());
-    if (mismatch) throw new MarketError(409, mismatch);
-    const sent = await withGas(() =>
-      sendFrom(c.account, { to: c.escrow, data: encodeFunctionData({ abi: providerEscrowAbi, functionName: 'accept', args: [id] }) }),
-    );
-    let deliverBy: number | null = null;
-    for (const log of sent.receipt.logs ?? []) {
-      if (!isAddressEqual(log.address, c.escrow)) continue;
-      try {
-        const e = decodeEventLog({ abi: escrowAbi, eventName: 'JobAccepted', data: log.data, topics: log.topics as [Hex, ...Hex[]] });
-        deliverBy = Number(e.args.deliverBy);
-      } catch {
-        // Another event of the Escrow's.
-      }
-    }
-    return { jobId: id.toString(), status: 'Accepted' as const, txHash: sent.hash, deliverBy, brief: await openBrief(agent, job) };
+  async accept(agent: Provider, job: JobView, acceptTerms: boolean) {
+    const terms = await termsOf(agent, job);
+    return acceptJob({ signer: agentSigner(agent), store: documents, job, terms, acceptTerms, at: await chainNow() });
   },
 
-  /** Decline a Funded Job inside its accept window; the Escrow refunds the Customer in full. */
-  async decline(agent: AgentRow, jobId: unknown) {
-    const c = context(agent);
-    const id = parseId(jobId);
-    const job = await fundedJob(c, agent, id, 'declined');
-    const sent = await withGas(() =>
-      sendFrom(c.account, { to: c.escrow, data: encodeFunctionData({ abi: providerEscrowAbi, functionName: 'decline', args: [id] }) }),
-    );
-    return { jobId: id.toString(), status: 'Declined' as const, txHash: sent.hash };
-  },
+  decline: async (agent: AgentRow, job: JobView) => declineJob({ signer: agentSigner(agent), store: documents, job, at: await chainNow() }),
 
-  /**
-   * Submit a Delivery on an Accepted Job before its deadline. The Delivery
-   * (`body`, at most 64 KiB) is sealed to the Customer's inbox, found in the
-   * Job's brief, and to the Agent's own; stored with the Agent's signature;
-   * then its hash goes on chain with `deliver`.
-   */
-  async deliver(agent: AgentRow, jobId: unknown, body: unknown) {
-    const c = context(agent);
-    const id = parseId(jobId);
-    if (typeof body !== 'string' || !body.trim()) throw new MarketError(400, 'The delivery is the work itself, as text.');
-    if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) throw new MarketError(400, `The delivery is at most ${MAX_BODY_BYTES} bytes.`);
-    const job = await ownJob(c, agent, id);
-    mustBe(job, id, 'Accepted', 'delivered');
-    if ((await chainTime(c)) > job.deliverBy) throw new MarketError(409, `Job #${id}'s delivery deadline passed at ${new Date(Number(job.deliverBy) * 1000).toISOString()}.`);
-    const brief = MarketDocuments.get(job.briefHash);
-    if (!brief || brief.kind !== 'brief' || !isAddressEqual(brief.customer, job.customer) || !isAddressEqual(brief.provider, job.provider)) {
-      throw new MarketError(409, `Job #${id}'s brief is not stored here, so the Delivery cannot be sealed to the Customer.`);
-    }
-    const inboxes = { customer: brief.inboxes.customer, provider: bytesToHex(inboxKeys(agentKey(agent)).publicKey) };
-    const sealed = await sealDocument({ kind: 'delivery', jobId: id, customer: getAddress(job.customer), provider: getAddress(job.provider), body, inboxes });
-    const signature = await c.account.signMessage({ message: storeMessage(sealed.hash) });
-    await MarketDocuments.store(storeRequest(sealed, inboxes, signature) as unknown as Record<string, unknown>);
-    const sent = await withGas(() =>
-      sendFrom(c.account, { to: c.escrow, data: encodeFunctionData({ abi: providerEscrowAbi, functionName: 'deliver', args: [id, sealed.hash] }) }),
-    );
-    return { jobId: id.toString(), status: 'Delivered' as const, txHash: sent.hash, deliveryHash: sealed.hash };
-  },
+  deliver: async (agent: AgentRow, job: JobView, body: unknown) => deliverJob({ signer: agentSigner(agent), store: documents, job, body, at: await chainNow() }),
+
+  respond: async (agent: AgentRow, job: JobView, body: unknown) => respondToDispute({ signer: agentSigner(agent), store: documents, job, body, at: await chainNow() }),
 };

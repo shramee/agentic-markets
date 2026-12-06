@@ -10,6 +10,10 @@ export const registryAbi = parseAbi(['function addressOf(bytes32 namehash) view 
 
 export const escrowAbi = parseAbi([
   'function fund(bytes32 providerName, uint256 price, uint64 deliveryTime, bytes32 briefHash) returns (uint256 jobId)',
+  'function accept(uint256 jobId)',
+  'function decline(uint256 jobId)',
+  'function deliver(uint256 jobId, bytes32 deliveryHash)',
+  'function respond(uint256 jobId, bytes32 responseHash)',
   'function acceptDelivery(uint256 jobId)',
   'function requestRevision(uint256 jobId, bytes32 revisionHash)',
   'function dispute(uint256 jobId, bytes32 disputeHash)',
@@ -33,6 +37,7 @@ export const escrowAbi = parseAbi([
   'function inspectionWindow() view returns (uint64)',
   'function responseWindow() view returns (uint64)',
   'function REVIEW_WINDOW() view returns (uint64)',
+  'function feeAddress() view returns (address)',
 ]);
 
 /** What a Job copies from its Service when funded. */

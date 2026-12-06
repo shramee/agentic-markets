@@ -927,8 +927,11 @@ table.log td:last-child {
     'treasury fleet'
     'mcp fleet'
     'pay fleet'
-    'hire hire';
-  grid-template-rows: auto auto 1fr auto;
+    'hire hire'
+    'shield .'
+    'jobs jobs'
+    'provider provider';
+  grid-template-rows: auto auto 1fr auto auto auto auto;
   gap: 20px;
   align-items: start;
 }
@@ -951,6 +954,18 @@ table.log td:last-child {
 
 .hire {
   grid-area: hire;
+}
+
+.shield {
+  grid-area: shield;
+}
+
+.jobs {
+  grid-area: jobs;
+}
+
+.provider {
+  grid-area: provider;
 }
 
 .gate {
@@ -1050,7 +1065,10 @@ table.log td:last-child {
       'mcp'
       'fleet'
       'pay'
-      'hire';
+      'hire'
+      'shield'
+      'jobs'
+      'provider';
   }
 }
 

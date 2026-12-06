@@ -8,7 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "node --experimental-strip-types scripts/e2e.ts"
+    "e2e": "node --experimental-transform-types --disable-warning=ExperimentalWarning --import ./scripts/paths.mjs scripts/e2e.ts"
   },
   "dependencies": {
     "@mistcash/sdk": "file:../../../mist/sdk",
