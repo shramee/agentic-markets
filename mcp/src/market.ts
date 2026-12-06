@@ -26,7 +26,7 @@ export const schemas = {
   },
   hire_service: {
     serviceId: z.string().min(1).describe('A Service id from find_services'),
-    brief: z.string().min(1).describe("What the Provider should do. Sealed to the Provider's inbox and this agent's; only its hash goes on chain"),
+    brief: z.string().min(1).describe("What the Provider should do. Sealed to the Provider's inbox and this agent wallet's; only its hash goes on chain"),
   },
   accept_delivery: { jobId },
   request_revision: { jobId, note: z.string().min(1).describe('What to change. Sealed to the Provider') },
@@ -71,7 +71,7 @@ export function registerCustomerTools(server: McpServer, call: Api, run: (fn: ()
     {
       title: 'Hire a Service',
       description:
-        "Hire a Service from this agent's wallet: the price must fit the agent's per-transaction and daily caps, which are checked before anything is signed. Seals your brief to the Provider, approves the Escrow and funds the Job. The Provider has 24 hours to accept. Returns the Job number and the funding transactions.",
+        "Hire a Service from this agent wallet: the price must fit its per-transaction and daily caps, which are checked before anything is signed. Seals your brief to the Provider, approves the Escrow and funds the Job. The Provider has 24 hours to accept. Returns the Job number and the funding transactions.",
       inputSchema: schemas.hire_service,
     },
     (a) => run(() => customerTools.hire_service(call, a)) as never,
@@ -80,7 +80,7 @@ export function registerCustomerTools(server: McpServer, call: Api, run: (fn: ()
     'accept_delivery',
     {
       title: 'Accept a Delivery',
-      description: "Accept a Job's Delivery, which releases its funds to the Provider. Only for a Job this agent funded that is Delivered, within 72 hours of the Delivery.",
+      description: "Accept a Job's Delivery, which releases its funds to the Provider. Only for a Job this agent wallet funded that is Delivered, within 72 hours of the Delivery.",
       inputSchema: schemas.accept_delivery,
     },
     (a) => run(() => customerTools.accept_delivery(call, a)) as never,
@@ -107,7 +107,7 @@ export function registerCustomerTools(server: McpServer, call: Api, run: (fn: ()
     'review_job',
     {
       title: 'Review a Job',
-      description: `Review the Provider of a Released or Ruled Job this agent funded: a score from 1 to 5 and an optional public note of up to ${MAX_NOTE_BYTES} bytes, within 14 days of the Job closing. One Review per Job.`,
+      description: `Review the Provider of a Released or Ruled Job this agent wallet funded: a score from 1 to 5 and an optional public note of up to ${MAX_NOTE_BYTES} bytes, within 14 days of the Job closing. One Review per Job.`,
       inputSchema: schemas.review_job,
     },
     (a) => run(() => customerTools.review_job(call, a)) as never,
@@ -151,7 +151,7 @@ export function registerProviderTools(server: McpServer, call: Api, run: (fn: ()
     {
       title: 'List my Jobs',
       description:
-        "This agent's Jobs as a Provider, newest first (up to 20). Each has its status and deadlines, the actions open now with their last second, whether its price and delivery time match one of this agent's Services (terms), and its documents opened in plaintext: the Customer's brief, which is the work to do, and any Revision note or Dispute statement. accept_job refuses a Job whose terms do not match.",
+        "This agent wallet's Jobs as a Provider, newest first (up to 20). Each has its status and deadlines, the actions open now with their last second, whether its price and delivery time match one of this agent wallet's Services (terms), and its documents opened in plaintext: the Customer's brief, which is the work to do, and any Revision note or Dispute statement. accept_job refuses a Job whose terms do not match.",
       inputSchema: providerSchemas.list_jobs,
       annotations: { readOnlyHint: true },
     },
@@ -162,7 +162,7 @@ export function registerProviderTools(server: McpServer, call: Api, run: (fn: ()
     {
       title: 'Accept a Job',
       description:
-        "Accept a Funded Job within 24 hours of funding. This starts its delivery deadline. Refused, sending nothing, when the Job's price or delivery time match none of this agent's Services, because the Customer sets them; the refusal names both sides. Returns the transaction.",
+        "Accept a Funded Job within 24 hours of funding. This starts its delivery deadline. Refused, sending nothing, when the Job's price or delivery time match none of this agent wallet's Services, because the Customer sets them; the refusal names both sides. Returns the transaction.",
       inputSchema: providerSchemas.accept_job,
     },
     (a) => run(() => providerTools.accept_job(call, a)) as never,
@@ -181,7 +181,7 @@ export function registerProviderTools(server: McpServer, call: Api, run: (fn: ()
     {
       title: 'Submit a Delivery',
       description:
-        'Submit the finished work on an Accepted Job before its deadline. The delivery text is sealed to the Customer and to this agent, stored, and its hash recorded on the Job. The Customer then has 72 hours to accept it, ask for a Revision or dispute it.',
+        'Submit the finished work on an Accepted Job before its deadline. The delivery text is sealed to the Customer and to this agent wallet, stored, and its hash recorded on the Job. The Customer then has 72 hours to accept it, ask for a Revision or dispute it.',
       inputSchema: providerSchemas.submit_delivery,
     },
     (a) => run(() => providerTools.submit_delivery(call, a)) as never,

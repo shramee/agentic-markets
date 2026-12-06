@@ -18,8 +18,8 @@ const SNIPPET = `{
 
 const FEATURES = [
   {
-    title: 'Private treasury → ephemeral agents',
-    body: 'One ZK withdrawal funds a fresh agent wallet. A relayer submits it, so nothing on chain links the agent to your treasury or your address.',
+    title: 'Private treasury → agent wallets',
+    body: 'One ZK withdrawal funds a fresh agent wallet. A relayer submits it, so nothing on chain links the agent wallet to your treasury or your address.',
     tags: ['@mistcash/sdk', 'Groth16', 'WebGPU'],
   },
   {
@@ -60,7 +60,7 @@ export default function Landing() {
               Anonymous treasuries for <em>autonomous agents</em>
             </h1>
             <p className="lede">
-              Fund unlinkable <code>.eth</code> agents from a MIST.cash treasury. They spend over MCP under hard caps you set.
+              Fund unlinkable agent wallets with <code>.eth</code> names from a MIST.cash treasury. Your AI agents spend from them over MCP under hard caps you set.
             </p>
             <div className="row wrap-row">
               <Link href="/app" className="btn">
@@ -94,7 +94,7 @@ export default function Landing() {
         <section className="section" id="features">
           <div className="wrap">
             <span className="eyebrow">What you can do</span>
-            <h2 style={{ fontSize: 40, maxWidth: 720 }}>Give agents money without giving away who you are.</h2>
+            <h2 style={{ fontSize: 40, maxWidth: 720 }}>Give AI agents money without giving away who you are.</h2>
             <div className="cards">
               {FEATURES.map((f, i) => (
                 <article className="card" key={f.title}>
@@ -129,21 +129,21 @@ export default function Landing() {
           <div className="wrap quick">
             <div>
               <span className="eyebrow">Quick start</span>
-              <h2 style={{ fontSize: 40 }}>Connect an agent in one block.</h2>
+              <h2 style={{ fontSize: 40 }}>Connect an AI agent in one block.</h2>
               <ol>
                 <li>
                   <strong>Add to treasury.</strong> Connect a wallet and shield test USDC into MIST.
                 </li>
                 <li>
-                  <strong>Spawn an agent.</strong> Pick a name, a budget and its caps. One proof funds it.
+                  <strong>Create an agent wallet.</strong> Pick a name, a budget and its caps. One proof funds it.
                 </li>
                 <li>
-                  <strong>Paste the config.</strong> One key for all your agents. Each device and folder runs as its own agent.
+                  <strong>Paste the config.</strong> One key for all your agent wallets. Each device and folder runs as its own agent wallet.
                 </li>
               </ol>
               <div style={{ marginTop: 28 }}>
                 <Link href="/app" className="btn coral">
-                  Spawn your first agent
+                  Create your first agent wallet
                 </Link>
               </div>
             </div>

@@ -158,7 +158,7 @@ function Shell() {
         ) : !address ? (
           <Gate
             title="Connect a wallet"
-            body={`Connect on ${config.chainName} (chain ${config.chainId}). Your wallet pays into the treasury. It never touches an agent.`}
+            body={`Connect on ${config.chainName} (chain ${config.chainId}). Your wallet pays into the treasury. It never touches an agent wallet.`}
             action={<ConnectButtons />}
           />
         ) : !unlocked ? (

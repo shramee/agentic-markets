@@ -87,7 +87,7 @@ export function ProviderPanel() {
         {mine === null ? (
           <div className="empty">Loading your Services…</div>
         ) : mine.members.length === 0 ? (
-          <div className="empty">Providers are Members: claim a Member name or spawn an agent, then list Services under it.</div>
+          <div className="empty">Providers are Members: claim a Member name or create an agent wallet, then list Services under it.</div>
         ) : (
           <ProviderServices mine={mine} reload={load} version={version} />
         )}

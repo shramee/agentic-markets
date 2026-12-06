@@ -49,7 +49,7 @@ export async function withGas<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (e) {
     if (/insufficient (funds|balance)|INSUFFICIENT_PAYER_BALANCE/i.test((e as Error).message)) {
-      throw new PolicyError(`The agent is out of ${env().nativeSymbol} for gas: its owner tops it up from the dashboard.`, 0);
+      throw new PolicyError(`The agent wallet is out of ${env().nativeSymbol} for gas: its owner tops it up from the dashboard.`, 0);
     }
     throw e;
   }
@@ -88,7 +88,7 @@ export const PaymentService = {
     const amount = await units(amountTokens);
     if (amount <= 0) throw new PolicyError('Enter an amount above zero.', 0);
     const { usdc } = await balances(agent.address as Hex);
-    if (BigInt(amount) > usdc) throw new PolicyError(`The agent holds ${await formatToken(usdc)}.`, 0);
+    if (BigInt(amount) > usdc) throw new PolicyError(`The agent wallet holds ${await formatToken(usdc)}.`, 0);
     const txHash = await transferFrom(agent, to, amount);
     AgentService.log(agent.id, 'withdraw', getAddress(to), amount, txHash);
     return { txHash, amount };

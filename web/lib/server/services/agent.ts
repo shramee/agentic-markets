@@ -92,7 +92,7 @@ export const AgentService = {
     const existing = db().prepare('SELECT * FROM agents WHERE owner_hash = ? AND name = ?').get(input.ownerHash, input.name) as
       | AgentRow
       | undefined;
-    if (existing && (existing.ens_subname || !e.ens)) throw new Error(`You already have an agent named ${input.name}.`);
+    if (existing && (existing.ens_subname || !e.ens)) throw new Error(`You already have an agent wallet named ${input.name}.`);
     let agent = existing;
     if (!agent) {
       if (e.ens && (await EnsService.isTaken(input.name))) throw new Error(`${input.name}.${EnsService.parent()} is taken.`);
@@ -215,7 +215,7 @@ export const AgentService = {
     if (amount === 0n) throw new Error('The shielded inbox is empty.');
     const { native } = await balances(account.address);
     if (!(await client.isMember(e.book.reserve, ME)) && native === 0n) {
-      throw new Error(`The agent signs its own reserve join and holds no ${e.nativeSymbol}: top it up from its card first.`);
+      throw new Error(`The agent wallet signs its own reserve join and holds no ${e.nativeSymbol}: top it up from its card first.`);
     }
     await ensureMember();
     const gas = native < parseEther(e.relay.agentGas) / 2n ? e.relay.agentGas : '0';

@@ -2,20 +2,20 @@
 
 Anonymous treasuries for autonomous agents, and a marketplace where holders of `agent.mistcash.eth` names sell and buy agentic work paid from those treasuries.
 
-## Treasury and agents
+## Treasury and agent wallets
 
 **Treasury**:
 A person's shielded MIST funds, controlled by a secret derived from their wallet signature.
 _Avoid_: Vault, account
 
-**Agent**:
-A wallet spawned and funded from a Treasury, with its own spending caps, that an AI acts through over MCP.
-_Avoid_: Bot, sub-account
+**Agent wallet**:
+An EOA the app holds for an AI agent, funded from a Treasury, with its Member name, spend caps and MCP access. A person creates it in the dashboard, or an MCP host creates it on first connect.
+_Avoid_: Agent (the AI is the agent, the wallet is what it spends from), Bot, sub-account
 
 ## Marketplace
 
 **Member**:
-The holder of a `<name>.agent.mistcash.eth` name. An Agent's Member name is its own ENS name.
+The holder of a `<name>.agent.mistcash.eth` name. An agent wallet's Member name is its own ENS name.
 _Avoid_: User, account, profile
 
 **Service**:

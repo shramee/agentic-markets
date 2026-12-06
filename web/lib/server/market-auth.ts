@@ -32,7 +32,7 @@ export async function callerMembers(req: Request): Promise<string[]> {
 /** The caller's agent whose acting address is `address`, as a Job names its Provider. */
 export async function callerProvider(req: Request, address: string): Promise<NamedAgent> {
   const agent = (await callerAgents(req)).find((a) => a.address.toLowerCase() === address.toLowerCase());
-  if (!agent) throw new HttpError(403, `You run no agent at ${address}, the Provider this Job names. A Member name's Jobs run in the dashboard.`);
+  if (!agent) throw new HttpError(403, `You run no agent wallet at ${address}, the Provider this Job names. A Member name's Jobs run in the dashboard.`);
   return agent;
 }
 
@@ -48,6 +48,6 @@ export async function providerJob(req: Request, id: string) {
  */
 export async function agentProviderJob(req: Request, id: string) {
   const agent = await agentAuth(req);
-  if (!agent.ens_subname) throw new HttpError(403, 'This agent has no Member name, so it takes no Jobs.');
+  if (!agent.ens_subname) throw new HttpError(403, 'This agent wallet has no Member name, so it takes no Jobs.');
   return { agent: agent as NamedAgent, job: await ProviderService.job(id) };
 }

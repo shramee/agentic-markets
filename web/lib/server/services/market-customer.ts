@@ -36,7 +36,7 @@ async function ownJob(agent: AgentRow, id: unknown): Promise<JobView> {
   await MarketIndexer.fresh(0);
   const job = MarketIndexer.job(key);
   if (!job) throw new MarketError(404, `No Job #${key}.`);
-  if (job.customer.toLowerCase() !== agent.address.toLowerCase()) throw new MarketError(403, `Job #${key} was not funded by this agent.`);
+  if (job.customer.toLowerCase() !== agent.address.toLowerCase()) throw new MarketError(403, `Job #${key} was not funded by this agent wallet.`);
   return job;
 }
 
@@ -118,8 +118,8 @@ export const MarketCustomer = {
     // The caps come before anything is signed.
     await enforce(agent, price);
     const { usdc, native } = await balances(agent.address as Hex);
-    if (usdc < terms.price) throw new MarketError(402, `The agent holds ${await formatToken(usdc)}; ${service.title} costs ${await formatToken(terms.price)}.`);
-    if (native === 0n) throw new MarketError(402, 'The agent holds no gas to approve and fund the Job: its owner tops it up from the dashboard.');
+    if (usdc < terms.price) throw new MarketError(402, `The agent wallet holds ${await formatToken(usdc)}; ${service.title} costs ${await formatToken(terms.price)}.`);
+    if (native === 0n) throw new MarketError(402, 'The agent wallet holds no gas to approve and fund the Job: its owner tops it up from the dashboard.');
 
     const account = privateKeyToAccount(agentKey(agent));
     const { publicClient } = mistChain();

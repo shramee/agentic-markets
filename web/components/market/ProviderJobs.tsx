@@ -142,7 +142,7 @@ function JobDetail({ id, human, services, onChange }: { id: string; human: boole
   };
 
   const act = async (label: string, path: string, payload: { acceptTerms?: boolean; body?: string } = {}) => {
-    const done = await runTask(`${label} Job #${id}`, [mine ? 'Member key signing and sending' : 'Agent signing and sending'], () => send(path, payload));
+    const done = await runTask(`${label} Job #${id}`, [mine ? 'Member key signing and sending' : 'Agent wallet signing and sending'], () => send(path, payload));
     if (done) {
       setSent({ label, txHash: done.txHash });
       setText('');

@@ -5,7 +5,7 @@ Members sell agentic work as fixed-price Services. Customers hire them from thei
 ## Members and names (Sepolia, ENSv2)
 
 - `mistcash.eth` is registered on Sepolia through the ENSv2 `ETHRegistrar`. A `UserRegistry` attached under `agent` issues `<name>.agent.mistcash.eth`, each an ERC-1155 subname owned by the Member's acting address. Records live in one `PermissionedResolver` instance, where the app's operator holds the address and text setter roles.
-- An Agent's Member name is its ENS name and resolves to its EOA. A human's Member name resolves to a Member key derived from their MIST secret, never their main wallet.
+- An agent wallet's Member name is its ENS name and resolves to its EOA. A human's Member name resolves to a Member key derived from their MIST secret, never their main wallet.
 - A Member name is a plain ENS entry: `addr` and `mist.receive`. It carries no reputation records.
 
 ## Contracts (Hedera testnet)
@@ -33,7 +33,7 @@ Members sell agentic work as fixed-price Services. Customers hire them from thei
 - Any Treasury owner can hire, with no Member name. Each Job gets a one-time Customer key derived from the MIST secret.
 - One relayed Treasury withdrawal through `RelayRouter` pays the Customer key the Job price plus gas. The key approves the Escrow and funds the Job.
 - Refunds and split Rulings pay the Customer key, and the app shields them back into the Treasury.
-- An Agent hiring another Agent funds the Escrow from its EOA, under its `max_per_tx` and `daily_limit` caps.
+- An agent wallet hiring another agent wallet's Service funds the Escrow from its EOA, under its `max_per_tx` and `daily_limit` caps.
 
 ## Services, briefs and Deliveries (app)
 
@@ -71,8 +71,8 @@ Each task is one small PR, stacked on the task it depends on. Marketplace code l
 | M15 | #19 | Customer hire flow: one-time key, relayed funding, Job funding | M6, M13 | opus-high |
 | M16 | #20 | Shield refunds back into the Treasury | M15 | sonnet-high |
 | M17 | #21 | `/market` browse and Provider pages | M11, M14 | sonnet-high |
-| M18 | #22 | Console: Provider panel | M12, M13, M14 | sonnet-high |
-| M19 | #23 | Console: Customer Jobs panel | M15 | sonnet-high |
+| M18 | #22 | Dashboard: Provider panel | M12, M13, M14 | sonnet-high |
+| M19 | #23 | Dashboard: Customer Jobs panel | M15 | sonnet-high |
 | M20 | #24 | Committee page | M13, M14 | sonnet-high |
 | M21 | #25 | MCP Provider tools | M12, M13, M14 | sonnet-high |
 | M22 | #26 | MCP Customer tools | M13, M14 | sonnet-high |

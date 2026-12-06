@@ -28,7 +28,7 @@ If the swap returns less than `relayerFee`, the whole transaction reverts, so th
 
 ## Scope
 
-The middleware is for withdrawals and public fee payments. Every relayed withdrawal goes through it: treasury withdrawals, funding an agent, and an agent sweeping its inbox. A private send (a MIST note to another owner) does not withdraw, so it pays its relay with a separate fee withdrawal through the middleware first, whose `finalRecipient` is the relayer.
+The middleware is for withdrawals and public fee payments. Every relayed withdrawal goes through it: treasury withdrawals, funding an agent wallet, and an agent wallet sweeping its inbox. A private send (a MIST note to another owner) does not withdraw, so it pays its relay with a separate fee withdrawal through the middleware first, whose `finalRecipient` is the relayer.
 
 ## Fees in this app
 
