@@ -2,14 +2,13 @@
 // The Activity section: one feed of the Jobs the owner hired, the Jobs their
 // Member names and agent wallets work on as Provider, and what their agent
 // wallets paid.
-import { useCallback, useEffect, useState } from 'react';
 import { CustomerJobs } from '@/components/market/CustomerJobs';
 import { ProviderInbox } from '@/components/market/ProviderPanel';
 import { ShieldRefunds } from '@/components/market/ShieldRefunds';
 import { useMist } from '@/lib/client/MistProvider';
 import { recentPayments } from '@/lib/client/overview';
-import type { Agent } from './AgentFleet';
 import { LogRow } from './AgentLog';
+import { useAgents } from './useAgents';
 
 export function Activity() {
   const { config } = useMist();
@@ -28,29 +27,7 @@ export function Activity() {
 }
 
 function WalletPayments() {
-  const { api, consoleKey, task } = useMist();
-  const [agents, setAgents] = useState<Agent[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setAgents((await api<{ agents: Agent[] }>('/api/agents')).agents);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    if (consoleKey && !task) void load();
-  }, [consoleKey, task, load]);
-
-  // Agent wallets pay on their own over MCP, so keep the feed fresh while idle.
-  useEffect(() => {
-    if (task) return;
-    const timer = setInterval(() => void load(), 15_000);
-    return () => clearInterval(timer);
-  }, [load, task]);
+  const { agents, loadError, load } = useAgents();
 
   const payments = agents ? recentPayments(agents) : [];
   return (

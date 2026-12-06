@@ -103,7 +103,7 @@ export function recentPayments<L extends { id: number; created_at: string }>(age
     .slice(0, limit);
 }
 
-/** Agents whose gas is under half of what a fresh Agent gets (the rule the Agents section's funding default uses). */
+/** Agents whose gas is under half of what a fresh agent wallet gets (the rule the Agent wallets section's funding default uses). */
 export const lowGas = (agents: Pick<AgentFigures, 'balanceNative'>[], agentGas: string) => agents.filter((a) => Number(a.balanceNative) < Number(agentGas) / 2).length;
 
 /** The TestUSDC sitting on the Customer's keys, which Refunds shields into the Treasury; each key counted once. */

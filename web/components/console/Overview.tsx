@@ -15,13 +15,13 @@ import {
   providerJobs,
   refundsHeld,
   singleFlight,
-  type OverviewAgent,
   type ProviderFigures,
 } from '@/lib/client/overview';
 import type { ReputationView } from '@/lib/shared/market-jobs';
 import { useToken } from './format';
 import { sectionHref, type SectionId } from './sections';
 import { TreasuryPanel } from './TreasuryPanel';
+import { useAgents } from './useAgents';
 
 const REFRESH_MS = 15_000;
 /** The Customer and Provider reads scan the chain and the Job index, so they run less often. */
@@ -91,7 +91,7 @@ export function Overview() {
   const { config, api, publicClient, customerKey, keyStore } = useMist();
   const market = !!config.market;
 
-  const agents = usePolled(useCallback(async () => (await api<{ agents: OverviewAgent[] }>('/api/agents')).agents, [api]));
+  const { agents, loadError: agentsError } = useAgents();
   const keys = usePolled(useCallback(async () => (await api<{ keys: unknown[] }>('/api/keys')).keys.length, [api]));
   const customer = usePolled<CustomerData | null>(useCallback(async () => (market ? customerJobs(config, publicClient, customerKey, api, keyStore) : null), [market, config, publicClient, customerKey, keyStore, api]), SLOW_REFRESH_MS);
   const provider = usePolled<MemberStats[]>(
@@ -112,7 +112,7 @@ export function Overview() {
     SLOW_REFRESH_MS,
   );
 
-  const totals = agents.data && agentTotals(agents.data, t.decimals);
+  const totals = agents && agentTotals(agents, t.decimals);
   const summary = customer.data && customerSummary(customer.data.jobs.map((j) => j.job), customer.data.now);
   const refunds = customer.data && refundsHeld(customer.data.jobs);
 
@@ -129,7 +129,7 @@ export function Overview() {
     if (m.toAccept) needs.push({ key: `accept-${m.name}`, section: 'activity', text: `${plural(m.toAccept, 'Job', 'Jobs')} to accept as ${m.name}` });
     if (m.toDeliver) needs.push({ key: `deliver-${m.name}`, section: 'activity', text: `${plural(m.toDeliver, 'Job', 'Jobs')} to deliver as ${m.name}` });
   }
-  const lowOnGas = agents.data ? lowGas(agents.data, config.agentGas) : 0;
+  const lowOnGas = agents ? lowGas(agents, config.agentGas) : 0;
   if (lowOnGas) needs.push({ key: 'gas', section: 'wallets', text: `${plural(lowOnGas, 'agent wallet', 'agent wallets')} low on ${config.nativeSymbol} gas` });
 
   return (
@@ -220,8 +220,8 @@ export function Overview() {
         )}
 
         <Card section="wallets" title="Agent wallets">
-          <Problem error={agents.error} />
-          {!totals || !agents.data ? (
+          <Problem error={agentsError} />
+          {!totals || !agents ? (
             <Empty>Loading agent wallets…</Empty>
           ) : totals.count === 0 ? (
             <Empty>No agent wallets yet. Create one →</Empty>
@@ -235,7 +235,7 @@ export function Overview() {
               </div>
               <table className="log">
                 <tbody>
-                  {agents.data.map((a) => (
+                  {agents.map((a) => (
                     <tr key={a.id}>
                       <td>{a.ensSubname ?? a.name}</td>
                       <td>
