@@ -103,9 +103,10 @@ export const ProviderService = {
     return Promise.all(jobs.map((job) => ProviderService.view(agent, job, at)));
   },
 
-  async accept(agent: Provider, job: JobView, acceptTerms: boolean) {
+  /** `canAcceptTerms` is false for callers that cannot take terms as they are, which changes only the refusal's hint. */
+  async accept(agent: Provider, job: JobView, acceptTerms: boolean, canAcceptTerms = true) {
     const terms = await termsOf(agent, job);
-    return acceptJob({ signer: agentSigner(agent), store: documents, job, terms, acceptTerms, at: await chainNow() });
+    return acceptJob({ signer: agentSigner(agent), store: documents, job, terms, acceptTerms, canAcceptTerms, at: await chainNow() });
   },
 
   decline: async (agent: AgentRow, job: JobView) => declineJob({ signer: agentSigner(agent), store: documents, job, at: await chainNow() }),

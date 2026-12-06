@@ -60,7 +60,7 @@ const service = (price: number, hours: number) =>
 
 /** A brief from the Customer key, sealed to its inbox and the Agent's, stored the way the Hire panel stores it. */
 async function storeBrief(body = 'Summarize the paper.') {
-  return sealAndStoreDocument({
+  const sealed = await sealAndStoreDocument({
     kind: 'brief',
     jobId: 0n,
     customer: customer.address,
@@ -70,6 +70,7 @@ async function storeBrief(body = 'Summarize the paper.') {
     signMessage: (message) => customer.signMessage({ message }),
     store: (request) => MarketDocuments.store({ ...request }),
   });
+  return sealed.hash;
 }
 
 const job = (briefHash: Hex, over: Partial<JobView> = {}): JobView =>
@@ -136,6 +137,16 @@ describe('accept', () => {
     expect(sent).toEqual([]);
   });
 
+  it('names acceptTerms in the refusal by default and leaves it out for an MCP caller', async () => {
+    service(3_000_000, 24);
+    const j = job(await storeBrief());
+    await refused(ProviderService.accept(agent, j, false), 409, /acceptTerms/);
+    const e = await ProviderService.accept(agent, j, false, false).catch((x: Error) => x);
+    expect((e as Error).message).toMatch(/Decline it\.$/);
+    expect((e as Error).message).not.toMatch(/acceptTerms/);
+    expect(sent).toEqual([]);
+  });
+
   it('refuses when the Agent lists no Service, sending nothing', async () => {
     await refused(ProviderService.accept(agent, job(await storeBrief()), false), 409, /list no Service/);
     expect(sent).toEqual([]);
@@ -185,8 +196,8 @@ describe('job and list', () => {
 
   it('opens a Revision note and a Dispute statement the Customer sealed to the Agent', async () => {
     service(2_000_000, 24);
-    const seal = (kind: 'revision' | 'dispute', body: string) =>
-      sealAndStoreDocument({
+    const seal = async (kind: 'revision' | 'dispute', body: string) =>
+      (await sealAndStoreDocument({
         kind,
         jobId: 9n,
         customer: customer.address,
@@ -195,7 +206,7 @@ describe('job and list', () => {
         inboxes: { customer: bytesToHex(inboxKeys(customerPk).publicKey), provider: bytesToHex(inboxKeys(agentPk).publicKey) },
         signMessage: (message) => customer.signMessage({ message }),
         store: (request) => MarketDocuments.store({ ...request }),
-      });
+      })).hash;
     const j = job(await storeBrief(), { status: 'Disputed', acceptBy: null, revisionHash: await seal('revision', 'Add sources.'), disputeHash: await seal('dispute', 'No sources.'), respondBy: NOW + 10 });
     index.jobs.mockReturnValue([j]);
     const [view] = await ProviderService.list(agent);

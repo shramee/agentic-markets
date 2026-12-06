@@ -2,14 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 vi.mock('./env', () => ({ env: () => ({ databasePath: ':memory:', keySecret: 'test-secret-test-secret-test-secret' }) }));
-const agents = vi.hoisted(() => ({ listForOwner: vi.fn() }));
+const agents = vi.hoisted(() => ({ listForOwner: vi.fn(), forHost: vi.fn() }));
+const keys = vi.hoisted(() => ({ owner: vi.fn() }));
+const providers = vi.hoisted(() => ({ job: vi.fn() }));
 vi.mock('./services/agent', () => ({ AgentService: agents }));
-vi.mock('./services/keys', () => ({ KeyService: {} }));
-vi.mock('./services/market-provider', () => ({ ProviderService: {} }));
+vi.mock('./services/keys', () => ({ KeyService: keys }));
+vi.mock('./services/market-provider', () => ({ ProviderService: providers }));
 vi.mock('./services/payments', () => ({ PolicyError: class extends Error {} }));
 
 import { db, now } from './db';
-import { callerMembers, callerProvider } from './market-auth';
+import { agentProviderJob, callerMembers, callerProvider } from './market-auth';
 import { sha256 } from './secrets';
 
 const key = 'a'.repeat(64);
@@ -63,5 +65,32 @@ describe('callerProvider', () => {
   it('refuses an owner with no agents', async () => {
     agents.listForOwner.mockReturnValue([]);
     await expect(callerProvider(req(), address)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('agentProviderJob', () => {
+  const agentReq = () => new Request('http://x/api/mcp/provider/jobs/9/accept', { headers: { authorization: 'Bearer mist_ak_x', 'x-agent-device': 'd', 'x-agent-path': 'p' } });
+
+  beforeEach(() => {
+    keys.owner.mockReset().mockReturnValue('owner');
+    agents.forHost.mockReset().mockReturnValue({ address: '0x1', ens_subname: 'bot.agent.mistcash.eth' });
+    providers.job.mockReset().mockResolvedValue({ id: '9' });
+  });
+
+  it('returns the calling Agent and the Job', async () => {
+    const r = await agentProviderJob(agentReq(), '9');
+    expect(r).toMatchObject({ agent: { ens_subname: 'bot.agent.mistcash.eth' }, job: { id: '9' } });
+    expect(providers.job).toHaveBeenCalledWith('9');
+  });
+
+  it('refuses a console key: only an Agent with an API key calls the MCP routes', async () => {
+    await expect(agentProviderJob(req(), '9')).rejects.toMatchObject({ status: 401 });
+    expect(providers.job).not.toHaveBeenCalled();
+  });
+
+  it('refuses an Agent with no Member name, without reading the Job', async () => {
+    agents.forHost.mockReturnValue({ address: '0x1', ens_subname: null });
+    await expect(agentProviderJob(agentReq(), '9')).rejects.toMatchObject({ status: 403, message: expect.not.stringMatching(/console/) });
+    expect(providers.job).not.toHaveBeenCalled();
   });
 });
