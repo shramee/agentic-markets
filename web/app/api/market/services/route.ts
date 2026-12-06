@@ -1,15 +1,22 @@
 import { HttpError, body, handle, json } from '@/lib/server/http';
 import { callerMembers } from '@/lib/server/market-auth';
+import { MarketIndexer } from '@/lib/server/services/market-indexer';
 import { MarketService } from '@/lib/server/services/market';
 import { MemberService } from '@/lib/server/services/members';
 import { parseSearch } from '@/lib/shared/market';
 
-/** Live Services of bound Members. Query: `q`, `tag`, `provider`, `sort` (newest, price_asc, price_desc), `limit`, `offset`. */
+/**
+ * Live Services of bound Members. Query: `q`, `tag`, `provider`, `sort` (newest, price_asc, price_desc, reputation), `limit`, `offset`.
+ * `reputations` holds each Provider's Reputation by Member name, or null while the index catches up for the
+ * first time. Sorting by Reputation fails with 503 until then.
+ */
 export const GET = handle(async (req: Request) => {
   const parsed = parseSearch(new URL(req.url).searchParams);
   if ('error' in parsed) throw new HttpError(400, parsed.error);
+  if (parsed.search.sort === 'reputation') await MarketIndexer.fresh();
   const bound = await MemberService.bound(MarketService.providers());
-  return json({ services: MarketService.list(parsed.search, false, [...bound]) });
+  const services = MarketService.list(parsed.search, false, [...bound]);
+  return json({ services, reputations: await MarketService.reputations(services) });
 });
 
 /**
