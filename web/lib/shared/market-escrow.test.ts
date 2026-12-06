@@ -89,7 +89,16 @@ describe('customerStanding', () => {
   it('offers accept, revise and dispute through the last second of the inspection window', () => {
     const j = job({ status: 'Delivered', acceptBy: null, inspectBy: 9_000 + 259_200 });
     expect(customerStanding(j, 268_200).actions).toEqual(['accept', 'revise', 'dispute']);
-    expect(customerStanding(j, 268_201)).toEqual({ actions: [], waiting: null });
+    const closed = customerStanding(j, 268_201);
+    expect(closed.actions).toEqual([]);
+    expect(closed.waiting).toBeNull();
+    expect(closed.notice).toBe('Inspection window closed; the Job releases to the Provider.');
+  });
+
+  it('offers nothing when the index reported no deadline', () => {
+    expect(customerStanding(job({ acceptBy: null }), 9_999_999)).toEqual({ actions: [], waiting: null, notice: null });
+    expect(customerStanding(job({ status: 'Accepted', acceptBy: null, deliverBy: null }), 9_999_999).actions).toEqual([]);
+    expect(customerStanding(job({ status: 'Delivered', acceptBy: null, inspectBy: null }), 9_999_999).actions).toEqual([]);
   });
 
   it('offers no second Revision', () => {
@@ -115,7 +124,7 @@ describe('customerStanding', () => {
 
   it('offers nothing on Declined or Refunded Jobs', () => {
     for (const status of ['Declined', 'Refunded'] as const) {
-      expect(customerStanding(job({ status, acceptBy: null, closedAt: 4_000 }), 4_001)).toEqual({ actions: [], waiting: null });
+      expect(customerStanding(job({ status, acceptBy: null, closedAt: 4_000 }), 4_001)).toEqual({ actions: [], waiting: null, notice: null });
     }
   });
 });

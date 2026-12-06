@@ -160,8 +160,8 @@ function Shell() {
             <McpAccess />
             {config.ensParent && <PayEns />}
             {config.market && <HireService />}
-            {config.market && <CustomerJobs />}
             {config.market && <ShieldRefunds />}
+            {config.market && <CustomerJobs />}
           </div>
         )}
       </main>

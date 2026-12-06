@@ -87,34 +87,44 @@ export interface CustomerStanding {
   actions: CustomerAction[];
   /** What happens next and the last second it can, for display. */
   waiting: { what: string; until: number } | null;
+  /** What to tell the Customer when a window has closed and nothing is left to do. */
+  notice: string | null;
 }
+
+const nothing: CustomerStanding = { actions: [], waiting: null, notice: null };
 
 /**
  * Applies a Job's deadlines (each inclusive of its last second) at chain time
- * `now`, the way `MarketEscrow` checks them.
+ * `now`, the way `MarketEscrow` checks them. A deadline the index did not
+ * report offers nothing.
  */
 export function customerStanding(job: JobView, now: number): CustomerStanding {
   switch (job.status) {
     case 'Funded':
-      return job.acceptBy !== null && now <= job.acceptBy
-        ? { actions: [], waiting: { what: 'The Provider accepts or declines', until: job.acceptBy } }
-        : { actions: ['reclaim'], waiting: null };
+      if (job.acceptBy === null) return nothing;
+      return now <= job.acceptBy ? { ...nothing, waiting: { what: 'The Provider accepts or declines', until: job.acceptBy } } : { ...nothing, actions: ['reclaim'] };
     case 'Accepted':
-      return job.deliverBy !== null && now <= job.deliverBy
-        ? { actions: [], waiting: { what: job.revised ? 'The Provider redelivers' : 'The Provider delivers', until: job.deliverBy } }
-        : { actions: ['reclaim'], waiting: null };
+      if (job.deliverBy === null) return nothing;
+      return now <= job.deliverBy
+        ? { ...nothing, waiting: { what: job.revised ? 'The Provider redelivers' : 'The Provider delivers', until: job.deliverBy } }
+        : { ...nothing, actions: ['reclaim'] };
     case 'Delivered':
-      if (job.inspectBy === null || now > job.inspectBy) return { actions: [], waiting: null };
-      return { actions: job.revised ? ['accept', 'dispute'] : ['accept', 'revise', 'dispute'], waiting: { what: 'Inspection window', until: job.inspectBy } };
+      if (job.inspectBy === null) return nothing;
+      if (now > job.inspectBy) return { ...nothing, notice: 'Inspection window closed; the Job releases to the Provider.' };
+      return {
+        ...nothing,
+        actions: job.revised ? ['accept', 'dispute'] : ['accept', 'revise', 'dispute'],
+        waiting: { what: 'Inspection window', until: job.inspectBy },
+      };
     case 'Disputed':
-      return { actions: [], waiting: job.respondBy === null ? null : { what: 'The Provider responds, then the Committee rules', until: job.respondBy } };
+      return { ...nothing, waiting: job.respondBy === null ? null : { what: 'The Provider responds, then the Committee rules', until: job.respondBy } };
     case 'Released':
     case 'Ruled':
       return job.reviewBy !== null && now <= job.reviewBy && !job.review
-        ? { actions: ['review'], waiting: { what: 'Review window', until: job.reviewBy } }
-        : { actions: [], waiting: null };
+        ? { ...nothing, actions: ['review'], waiting: { what: 'Review window', until: job.reviewBy } }
+        : nothing;
     default:
-      return { actions: [], waiting: null };
+      return nothing;
   }
 }
 

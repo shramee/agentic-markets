@@ -79,7 +79,7 @@ export function CustomerJobs() {
     <section className="panel jobs" aria-label="Your Jobs">
       <div className="panel-head">
         <h2>
-          <span className="panel-index">06</span>Your Jobs
+          <span className="panel-index">07</span>Your Jobs
         </h2>
         <button className="btn ghost sm" disabled={!!task} onClick={() => void load()}>
           Refresh
@@ -113,7 +113,7 @@ export function CustomerJobs() {
                     <td>
                       <span className={`tag ${STATUS_TAG[j.job.status]}`}>{j.job.status}</span>
                       <div className="faint" style={{ fontSize: 12 }}>
-                        {standing.actions.length > 0 && standing.actions[0] !== 'review' ? 'Your move' : standing.waiting ? `${standing.waiting.what} until ${when(standing.waiting.until)}` : ''}
+                        {standing.actions.length > 0 && standing.actions[0] !== 'review' ? 'Your move' : standing.waiting ? `${standing.waiting.what} until ${when(standing.waiting.until)}` : (standing.notice ?? '')}
                       </div>
                     </td>
                     <td style={{ textAlign: 'right' }}>
@@ -146,7 +146,20 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
   const [done, setDone] = useState<{ label: string; tx: string } | null>(null);
 
   const { job } = c;
-  const standing = useMemo(() => customerStanding(job, loaded.now), [job, loaded]);
+  // The windows run on chain time, so read it when the Job opens and after each reload, not from the list's load.
+  const [now, setNow] = useState(loaded.now);
+  useEffect(() => {
+    setNow(loaded.now);
+    let live = true;
+    publicClient.getBlock().then(
+      (b) => live && setNow(Number(b.timestamp)),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [publicClient, loaded]);
+  const standing = useMemo(() => customerStanding(job, now), [job, now]);
 
   // The documents change with the Job: a Revision brings a new Delivery.
   const stamp = `${job.status}:${job.deliveryHash}:${job.revisionHash}:${job.disputeHash}`;
@@ -240,8 +253,10 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
             (docs ? (
               docs.bodies.delivery ? (
                 <Doc title="Delivery" body={docs.bodies.delivery} />
+              ) : docs.problems.delivery === 'unreadable' ? (
+                <div className="notice error">The stored Delivery does not match the hash on chain, or is not sealed to this Customer key.</div>
               ) : (
-                <div className="notice error">The Delivery did not open: it is missing from the app, or it does not match the hash on chain.</div>
+                <div className="notice error">The Delivery is not stored in the app: its hash is on chain, but the document is missing.</div>
               )
             ) : (
               <div className="faint">Opening the Delivery…</div>
@@ -253,6 +268,7 @@ function JobModal({ c, loaded, onSent, onClose }: { c: CustomerJob; loaded: Load
               {done.label} sent: <TxLink hash={done.tx} />
             </div>
           )}
+          {standing.notice && <div className="notice">{standing.notice}</div>}
           {error && !task && <div className="notice error">{error}</div>}
           {noGas && standing.actions.length > 0 && <div className="notice">This Customer key holds no {config.nativeSymbol} for gas.</div>}
 
