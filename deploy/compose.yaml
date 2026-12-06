@@ -1,0 +1,25 @@
+# Runs on the VM from /opt/mist-agents, with IMAGE and DOMAIN in .env next to it.
+services:
+  app:
+    image: ${IMAGE}
+    env_file: /etc/mist-agents/app.env
+    volumes:
+      - /mnt/data:/data
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+volumes:
+  caddy_data: {}
+  caddy_config: {}

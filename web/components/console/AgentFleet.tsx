@@ -1,102 +1,72 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useRef, useEffect, useState } from 'react';
 import { isAddress, type Hex } from 'viem';
 import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
+import { gasLow } from '@/lib/client/overview';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
+import { LogRow } from './AgentLog';
 import { AddressLink, TxLink } from './Links';
 import { useToken } from './format';
 import { RelayFee, useRelayQuote } from './RelayFee';
+import { useAgents, type Agent } from './useAgents';
 
-interface TxLog {
-  id: number;
-  type: 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw';
-  to_target: string;
-  amount: number;
-  tx_hash: string;
-  created_at: string;
+/** The button that opens the Create agent wallet dialog. `?create=1` opens it on arrival, and closing it drops that parameter. */
+export function CreateAgentWallet({ className = 'btn sm coral', label = '+ Create agent wallet', autoOpen = false, onClose }: { className?: string; label?: string; autoOpen?: boolean; onClose?: () => void }) {
+  const { task } = useMist();
+  const [open, setOpen] = useState(autoOpen);
+  return (
+    <>
+      <button className={className} onClick={() => setOpen(true)} disabled={!!task}>
+        {label}
+      </button>
+      {open && (
+        <SpawnModal
+          onClose={() => {
+            setOpen(false);
+            if (autoOpen) window.history.replaceState(window.history.state, '', '/app?section=wallets');
+            onClose?.();
+          }}
+        />
+      )}
+    </>
+  );
 }
-
-interface Agent {
-  id: string;
-  name: string;
-  ensSubname: string | null;
-  device: string | null;
-  path: string | null;
-  address: Hex;
-  maxPerTx: number;
-  dailyLimit: number;
-  spentToday: number;
-  remainingDailyLimit: number;
-  balanceUsdc: string;
-  balanceNative: string;
-  shieldedUsdc: string;
-  logs: TxLog[];
-}
-
-
 
 export function AgentFleet() {
-  const t = useToken();
-  const { api, consoleKey, task } = useMist();
-  const [agents, setAgents] = useState<Agent[] | null>(null);
-  const [spawning, setSpawning] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const { agents } = await api<{ agents: Agent[] }>('/api/agents');
-      setAgents(agents);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    if (consoleKey) void load();
-  }, [consoleKey, load]);
-
-  // Agents spend on their own (MCP), so keep balances fresh while idle.
-  useEffect(() => {
-    if (task) return;
-    const t = setInterval(() => void load(), 15_000);
-    return () => clearInterval(t);
-  }, [load, task]);
+  const params = useSearchParams();
+  const { agents, loadError, load } = useAgents();
 
   return (
     <section className="panel fleet">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">03</span>Agent fleet
-        </h2>
+        <h2>Agent wallets</h2>
         <div className="row" style={{ gap: 8 }}>
           <button className="iconbtn" onClick={() => void load()}>
             refresh
           </button>
-          <button className="btn sm coral" onClick={() => setSpawning(true)} disabled={!!task}>
-            + Spawn anonymous agent
-          </button>
+          <CreateAgentWallet autoOpen={params.get('create') === '1'} onClose={() => void load()} />
         </div>
       </div>
       <div className="panel-body">
         {loadError && <div className="notice error">{loadError}</div>}
         {agents === null ? (
-          <div className="empty">Loading agents…</div>
+          <div className="empty">Loading agent wallets…</div>
         ) : agents.length === 0 ? (
           <div className="empty">
-            No agents yet. Spawn one: it gets a fresh wallet, a <code>.eth</code> name and one API key for MCP.
+            No agent wallets yet.
+            <CreateAgentWallet className="btn coral" label="Create agent wallet" onClose={() => void load()} />
           </div>
         ) : (
           <div className="agents">
             {agents.map((a) => (
-              <AgentCard key={a.id} agent={a} onChange={load} />
+              <AgentCard key={a.id} agent={a} onChange={load} topUpOpen={params.get('topup') === a.id} />
             ))}
           </div>
         )}
       </div>
-      {spawning && <SpawnModal onClose={() => (setSpawning(false), void load())} />}
     </section>
   );
 }
@@ -126,11 +96,11 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   // The fee does not depend on who receives: preview it before the agent exists.
   const fee = useRelayQuote(funding && treasury && address ? { recipient: address, gas: gas ?? '0' } : null);
   const maxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
-  if (!problem && fund + maxIn > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}: not enough for this and the relay fee.`;
+  if (!problem && fund + maxIn > shielded) problem = `Needs ${t.format(fund + maxIn)} ${t.symbol} shielded with the relay fee, holds ${t.format(shielded)}`;
 
   const spawn = async () => {
     const stages = ['Creating the agent wallet', ...(funding ? ['Quoting the relay', ...JOIN, ...SPEND, 'Logging the funding'] : [])];
-    await runTask(`Spawning ${form.name}`, stages, async (step) => {
+    await runTask(`Creating ${form.name}`, stages, async (step) => {
       const c = await api<Agent>('/api/agents', {
         method: 'POST',
         body: JSON.stringify({ name: form.name, device: form.device, path: form.path, maxPerTx: form.maxPerTx, dailyLimit: form.dailyLimit }),
@@ -146,10 +116,10 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Spawn anonymous agent">
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Create agent wallet">
       <div className="modal">
         <div className="panel-head">
-          <h2>{created ? 'Agent ready' : 'Spawn anonymous agent'}</h2>
+          <h2>{created ? 'Agent wallet ready' : 'Create agent wallet'}</h2>
           {!task && (
             <button className="iconbtn" onClick={onClose}>
               close
@@ -178,8 +148,8 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 </label>
               </div>
               <p className="faint" style={{ margin: '8px 0 0', fontSize: 12 }}>
-                The MCP server sends its device name and path with every call; matching ones run as this agent. Unbound agents
-                are created automatically the first time a new device and path connect.
+                The MCP server sends its device name and path with every call; matching ones run as this agent wallet. Unbound agent
+                wallets are created automatically the first time a new device and path connect.
               </p>
             </details>
             <div className="grid-2">
@@ -214,16 +184,16 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 </div>
               </label>
             </div>
-            {funding && <RelayFee {...fee} recipientLabel="the agent" />}
+            {funding && <RelayFee {...fee} recipientLabel="the agent wallet" />}
             <p className="faint" style={{ margin: 0, fontSize: 13 }}>
               The server makes a fresh wallet. Your browser then proves one withdrawal from the treasury into it, and a relayer
-              submits it, so the agent has no on-chain link to you. The same withdrawal pays the relayer and buys the agent its
+              submits it, so the agent wallet has no on-chain link to you. The same withdrawal pays the relayer and buys it its
               gas on Uniswap.
             </p>
-            {problem && form.name && <div className="notice">{problem}</div>}
             <button className="btn coral block" disabled={!!task || !form.name || !!problem} onClick={spawn}>
-              Spawn and fund {fund > 0n ? `${fromUnits(fund, t.decimals)} ${t.symbol}` : ''}
+              Create and fund {fund > 0n ? `${fromUnits(fund, t.decimals)} ${t.symbol}` : ''}
             </button>
+            {(!form.name || problem) && <span className="why">{form.name ? problem : 'Needs a name'}</span>}
           </div>
         ) : (
           <div className="panel-body">
@@ -243,8 +213,8 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
             </div>
             <p className="muted" style={{ margin: 0 }}>
               {created.device
-                ? `The MCP server on ${created.device} at ${created.path} runs as this agent.`
-                : 'Bind it to a device and path from its card, or let MCP create agents per device and path on its own.'}{' '}
+                ? `The MCP server on ${created.device} at ${created.path} runs as this agent wallet.`
+                : 'Bind it to a device and path from its card, or let MCP create agent wallets per device and path on its own.'}{' '}
               MCP needs an API key from <strong>MCP access</strong>.
             </p>
             <button className="btn block" disabled={!!task} onClick={onClose}>
@@ -257,14 +227,18 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-const TYPE_LABEL: Record<TxLog['type'], string> = { fund: 'Funded', x402: 'x402', private_pay: 'Private pay', transfer: 'Transfer', withdraw: 'Withdrawn' };
-
-function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<void> }) {
+function AgentCard({ agent, onChange, topUpOpen = false }: { agent: Agent; onChange: () => Promise<void>; topUpOpen?: boolean }) {
   const t = useToken();
   const { config, api, runTask, treasury, task, shielded } = useMist();
   const [editing, setEditing] = useState(false);
   const [policy, setPolicy] = useState({ maxPerTx: fromUnits(agent.maxPerTx, t.decimals), dailyLimit: fromUnits(agent.dailyLimit, t.decimals) });
-  const [topUp, setTopUp] = useState<{ amount: string; gas: string } | null>(null);
+  // An agent wallet low on gas gets AGENT_GAS by default. `?topup=<id>` opens the top-up on arrival.
+  const gasDefault = gasLow(agent, config.agentGas) ? config.agentGas : '0';
+  const [topUp, setTopUp] = useState<{ amount: string; gas: string } | null>(topUpOpen ? { amount: '', gas: gasDefault } : null);
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (topUpOpen) card.current?.scrollIntoView({ block: 'center' });
+  }, [topUpOpen]);
   const [binding, setBinding] = useState<{ device: string; path: string } | null>(null);
   const [out, setOut] = useState<{ to: string; amount: string } | null>(null);
   const { address: me } = useMist();
@@ -285,8 +259,6 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   const topUpWanted = topUpUnits > 0n || Number(topUpGas ?? 0) > 0;
   const fee = useRelayQuote(treasury && topUpWanted ? { recipient: agent.address, gas: topUpGas ?? '0' } : null);
   const topUpMaxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
-  // An agent low on gas gets AGENT_GAS by default.
-  const gasDefault = Number(agent.balanceNative) < Number(config.agentGas) / 2 ? config.agentGas : '0';
 
   const fund = async () => {
     await runTask(`Topping up ${agent.name}`, [...JOIN, ...SPEND, 'Logging the funding'], async (step) => {
@@ -323,7 +295,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
     });
 
   return (
-    <article className="agent">
+    <article className="agent" ref={card}>
       <header className="agent-head">
         <div>
           <h3>{agent.name}</h3>
@@ -436,6 +408,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
           <button className="btn sm ghost" onClick={() => setOut({ to: '', amount: '' })} disabled={!!task || held === 0n}>
             Withdraw
           </button>
+          {held === 0n && <span className="why">No {t.symbol} held</span>}
         </div>
       )}
 
@@ -457,14 +430,18 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
               </div>
             </label>
           </div>
-          {topUpWanted && <RelayFee {...fee} recipientLabel="the agent" />}
-          {topUpUnits + topUpMaxIn > shielded && <span className="faint" style={{ fontSize: 13 }}>That and the relay fee are more than your shielded balance.</span>}
+          {topUpWanted && <RelayFee {...fee} recipientLabel="the agent wallet" />}
           <div className="row">
             <button className="btn sm" disabled={!!task || !topUpWanted || !fee.quote || topUpUnits + topUpMaxIn > shielded} onClick={fund}>
               Fund {topUpUnits > 0n ? `${t.format(topUpUnits)} ${t.symbol}` : ''}
               {topUpUnits > 0n && Number(topUpGas ?? 0) > 0 ? ' + ' : ''}
               {Number(topUpGas ?? 0) > 0 ? `${topUpGas} ${config.nativeSymbol}` : ''}
             </button>
+            {!topUpWanted ? (
+              <span className="why">Needs an amount or gas</span>
+            ) : (
+              topUpUnits + topUpMaxIn > shielded && <span className="why">Needs {t.format(topUpUnits + topUpMaxIn)} {t.symbol} shielded with the relay fee</span>
+            )}
             <button className="btn sm ghost" onClick={() => setTopUp(null)}>
               Cancel
             </button>
@@ -498,9 +475,16 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
             <button className="btn sm ghost" onClick={() => setOut(null)}>
               Cancel
             </button>
+            {!isAddress(out.to) ? (
+              <span className="why">Needs a 0x recipient</span>
+            ) : outUnits <= 0n ? (
+              <span className="why">Needs an amount</span>
+            ) : (
+              outUnits > held && <span className="why">Wallet holds {t.format(held)} {t.symbol}</span>
+            )}
           </div>
           <span className="faint" style={{ fontSize: 12 }}>
-            A transfer from the agent&apos;s own wallet, signed by its key. Caps limit the agent, not you.
+            A transfer from the agent wallet, signed by its key. Caps limit the agent wallet, not you.
           </span>
         </div>
       )}
@@ -509,18 +493,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
         <table className="log">
           <tbody>
             {agent.logs.slice(0, 5).map((l) => (
-              <tr key={l.id}>
-                <td>
-                  <span className={`tag ${l.type === 'fund' ? 'ok' : l.type === 'private_pay' ? 'coral' : ''}`}>{TYPE_LABEL[l.type]}</span>
-                </td>
-                <td className="truncate" style={{ maxWidth: 160 }} title={l.to_target}>
-                  {l.to_target.startsWith('0x') ? `${l.to_target.slice(0, 8)}…` : l.to_target}
-                </td>
-                <td>{t.format(l.amount)}</td>
-                <td>
-                  <TxLink hash={l.tx_hash} />
-                </td>
-              </tr>
+              <LogRow key={l.id} log={l} />
             ))}
           </tbody>
         </table>

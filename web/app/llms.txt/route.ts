@@ -12,7 +12,7 @@ export function GET() {
 
   const body = `# Funded Agents
 
-> Anonymous treasuries for autonomous agents. An owner funds unlinkable agent wallets from a MIST.cash treasury with one zero-knowledge spend. The agent then pays over MCP under hard per-transaction and daily caps: x402 APIs, plain transfers, and private .eth payouts.
+> Anonymous treasuries for autonomous agents. An owner funds unlinkable agent wallets from a MIST.cash treasury with one zero-knowledge spend. The agent then pays over MCP under hard per-transaction and daily caps: x402 APIs, plain transfers, private .eth payouts and marketplace Services.
 
 An agent holds no keys. Its wallet lives on the server, which signs only after checking the agent's caps. The \`${MCP_NAME}\` MCP server is the agent's interface to it.
 
@@ -24,24 +24,24 @@ ${fence('bash', BUILD_COMMAND)}
 
    This writes \`${cfg.serverPath}\`, which every config below runs with \`node\`.
 
-2. Open the console at ${base}/app, unlock with a wallet, and go to **MCP access → New key**. The key starts with \`mist_ak_\` and is shown once. One key serves every agent its owner runs.
+2. Open the dashboard at ${base}/app?section=mcp, unlock with a wallet, and click **New key**. The key starts with \`mist_ak_\` and is shown once. One key serves every agent its owner runs.
 
 3. Add the server to your MCP host. Replace \`${KEY_PLACEHOLDER}\` with the key.
 
 ${CLIENTS.map((c) => `### ${c.name}\n\n${c.where}.\n\n${fence(c.id === 'claude-code' ? 'bash' : 'json', c.snippet(cfg, KEY_PLACEHOLDER))}`).join('\n\n')}
 
-4. Restart the host and ask the agent to call \`get_agent_wallet\`. The first call from a new device and path creates its agent. Fund it from its card in the console.
+4. Restart the host and ask the agent to call \`get_agent_wallet\`. The first call from a new device and path creates its agent wallet. Fund it from its card in the dashboard.
 
 ## Environment
 
 - \`MIST_AGENT_API_URL\` (required): the funded-agents app, \`${cfg.apiUrl}\`.
-- \`MIST_AGENT_API_KEY\` (required): the key from the console.
+- \`MIST_AGENT_API_KEY\` (required): the key from the dashboard.
 - \`MIST_AGENT_DEVICE\` (optional): this device's name. Default: the hostname.
 - \`MIST_AGENT_PATH\` (optional): the agent's path. Default: the client's first workspace root, else the working directory.
 
 ## Which agent runs
 
-The server sends its device name and agent path with every call. The app runs the call as the owner's agent bound to that pair. If none is bound, it creates one named \`<folder>-<device>\` with the default caps. An owner can bind an agent made in the console to a device and path ahead of time, so it is funded before its first call.
+The server sends its device name and agent path with every call. The app runs the call as the owner's agent bound to that pair. If none is bound, it creates one named \`<folder>-<device>\` with the default caps. An owner can bind an agent wallet made in the dashboard to a device and path ahead of time, so it is funded before its first call.
 
 ## Tools
 
@@ -63,8 +63,7 @@ Authenticate with \`Authorization: Bearer <api key>\`, plus \`x-agent-device\` a
 - \`GET ${base}/api/mcp/wallet\`: the agent's name, device, path, address, balances and remaining daily limit.
 - \`POST ${base}/api/mcp/sign-and-send\`: \`{ type: "transfer" | "x402", to, amountUsdc }\` returns \`{ txHash }\`.
 - \`POST ${base}/api/mcp/pay-ens\`: \`{ ensName, amountUsdc }\` returns \`{ txHash }\`.
-- \`POST ${base}/api/agents/:id/review\`: append a review; \`:id\` may be the ENS name.
-- \`GET ${base}/api/ens/resolve/:name\`: \`{ address, mistReceive, reviews }\`, no auth.
+- \`GET ${base}/api/ens/resolve/:name\`: \`{ address, mistReceive }\`, no auth.
 `;
 
   return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8' } });

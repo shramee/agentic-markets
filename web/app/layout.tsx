@@ -7,7 +7,7 @@ const sen = Sen({ subsets: ['latin'], weight: ['400', '500', '700'], variable: '
 
 export const metadata: Metadata = {
   title: 'MIST Agents · Anonymous treasuries for autonomous agents',
-  description: 'Fund unlinkable .eth agents from a MIST.cash treasury. They spend over MCP under hard caps.',
+  description: 'Fund unlinkable agent wallets with .eth names from a MIST.cash treasury. Your AI agents spend from them over MCP under hard caps.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

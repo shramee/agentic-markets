@@ -19,11 +19,20 @@ export interface McpTool {
 }
 
 export const MCP_TOOLS: McpTool[] = [
-  { name: 'get_agent_wallet', summary: "The agent's name, address, balances and what it may still spend today. The first call creates the agent." },
-  { name: 'pay_x402', summary: 'Request a URL; on HTTP 402 pay its x402 price within the agent\'s caps and retry.' },
-  { name: 'send_usdc', summary: 'Transfer the token from the agent to an address, within its caps.' },
+  { name: 'get_agent_wallet', summary: "The agent wallet's name, address, balances and what it may still spend today. The first call creates the agent wallet." },
+  { name: 'pay_x402', summary: 'Request a URL; on HTTP 402 pay its x402 price within the agent wallet\'s caps and retry.' },
+  { name: 'send_usdc', summary: 'Transfer the token from the agent wallet to an address, within its caps.' },
   { name: 'pay_ens_privately', summary: 'Pay a .eth name through a shielded MIST note. The chain shows no recipient.', ens: true },
-  { name: 'leave_agent_review', summary: "Append a 1–5 review to another agent's agent.reviews record.", ens: true },
+  { name: 'find_services', summary: 'Search the marketplace for Services by words, tag or Provider.' },
+  { name: 'hire_service', summary: 'Hire a Service from the agent wallet, within its caps, with a brief sealed to the Provider.' },
+  { name: 'accept_delivery', summary: "Accept a Job's Delivery, which releases its funds to the Provider." },
+  { name: 'request_revision', summary: 'Ask the Provider to redo a Delivery, once per Job.' },
+  { name: 'dispute_job', summary: "Dispute a Delivery. The Job's funds freeze until the Committee rules." },
+  { name: 'review_job', summary: 'Review the Provider of a closed Job: a score from 1 to 5 and an optional note.' },
+  { name: 'list_jobs', summary: "The Jobs that name this agent wallet's Member name as Provider.", ens: true },
+  { name: 'accept_job', summary: 'Accept a Funded Job and start its delivery clock.', ens: true },
+  { name: 'decline_job', summary: 'Decline a Funded Job. The Escrow refunds the Customer in full.', ens: true },
+  { name: 'submit_delivery', summary: 'Deliver the work for an Accepted Job, sealed to the Customer.', ens: true },
 ];
 
 export const mcpTools = (ens: boolean) => MCP_TOOLS.filter((t) => ens || !t.ens);

@@ -6,7 +6,6 @@ import { bytesToHex, hexToBytes, toHex, type Hex } from 'viem';
 import { decapsulate, encapsulate, managerKeys } from '@mistcash/sdk';
 
 export const MIST_RECEIVE_KEY = 'mist.receive';
-export const REVIEWS_KEY = 'agent.reviews';
 
 export interface MistReceive {
   v: 1;
@@ -61,38 +60,22 @@ async function aesKey(secret: Uint8Array) {
   return crypto.subtle.importKey('raw', secret as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
-export async function seal(inbox: Hex, opening: NoteOpening): Promise<Envelope> {
+/** Seals a JSON value to an X-Wing inbox key: a fresh KEM shared secret is the AES-256-GCM key. */
+export async function seal<T = NoteOpening>(inbox: Hex, value: T): Promise<Envelope> {
   const { cipherText, sharedSecret } = encapsulate(hexToBytes(inbox));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const plain = new TextEncoder().encode(JSON.stringify(opening));
+  const plain = new TextEncoder().encode(JSON.stringify(value));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(sharedSecret), plain));
   return { kem: bytesToHex(cipherText), iv: bytesToHex(iv), ct: bytesToHex(ct) };
 }
 
-/** The opening, or null when the envelope was not sealed to this key. */
-export async function open(secretKey: Uint8Array, env: Envelope): Promise<NoteOpening | null> {
+/** The sealed value, or null when the envelope was not sealed to this key or was altered. */
+export async function open<T = NoteOpening>(secretKey: Uint8Array, env: Envelope): Promise<T | null> {
   try {
     const shared = decapsulate(hexToBytes(env.kem), secretKey);
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hexToBytes(env.iv) as BufferSource }, await aesKey(shared), hexToBytes(env.ct) as BufferSource);
-    return JSON.parse(new TextDecoder().decode(plain)) as NoteOpening;
+    return JSON.parse(new TextDecoder().decode(plain)) as T;
   } catch {
     return null;
-  }
-}
-
-export interface Review {
-  by: string;
-  score: number;
-  note: string;
-  at: string;
-}
-
-export function decodeReviews(text: string | null | undefined): Review[] {
-  if (!text) return [];
-  try {
-    const r = JSON.parse(text);
-    return Array.isArray(r) ? (r as Review[]) : [];
-  } catch {
-    return [];
   }
 }

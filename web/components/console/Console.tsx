@@ -1,17 +1,23 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { WagmiProvider, useAccount, useConnect, useConnectors, useDisconnect, useSwitchChain, type State } from 'wagmi';
 import { Brand } from '@/components/Brand';
+import { HireService } from '@/components/market/HireService';
+import { ProviderPanel } from '@/components/market/ProviderPanel';
 import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
 import type { PublicConfig } from '@/lib/shared/config';
+import { Activity } from './Activity';
 import { AgentFleet } from './AgentFleet';
+import { ConsoleNav } from './ConsoleNav';
 import { McpAccess } from './McpAccess';
-import { PayEns } from './PayEns';
+import { MemberName } from './MemberName';
+import { Overview } from './Overview';
+import { currentSection, type SectionId } from './sections';
 import { TaskBar } from './TaskBar';
-import { TreasuryPanel } from './TreasuryPanel';
 import { short } from './format';
 
 export function Console({ config, initialState }: { config: PublicConfig; initialState?: State }) {
@@ -90,7 +96,7 @@ function ChainGuard() {
       <div>
         <strong>Your wallet is on another network{chainId ? ` (chain ${chainId})` : ''}.</strong>
         <div className="faint" style={{ fontSize: 13 }}>
-          {error ? (error as { shortMessage?: string }).shortMessage ?? error.message : `This console runs on ${config.chainName} (chain ${config.chainId}, ${config.rpcUrl}).`}
+          {error ? (error as { shortMessage?: string }).shortMessage ?? error.message : `This dashboard runs on ${config.chainName} (chain ${config.chainId}, ${config.rpcUrl}).`}
         </div>
       </div>
       <button className="btn coral" disabled={isPending} onClick={() => switchChain({ chainId: config.chainId })}>
@@ -103,13 +109,28 @@ function ChainGuard() {
 function Shell() {
   const { address, unlocked, unlock, task, error, setError, config } = useMist();
   const { status } = useAccount();
+  const section = currentSection(config, useSearchParams());
+  // Only the chosen section's panels render. The shell around them stays mounted, so an unlocked Treasury and a running task carry over.
+  const panels: Record<SectionId, React.ReactNode> = {
+    overview: <Overview />,
+    hire: <HireService />,
+    activity: <Activity />,
+    offer: (
+      <>
+        {config.ensParent && <MemberName />}
+        <ProviderPanel />
+      </>
+    ),
+    wallets: <AgentFleet />,
+    mcp: <McpAccess />,
+  };
   return (
     <>
       <header className="topbar">
         <div className="wrap">
           <Brand />
           <span className="faint" style={{ fontSize: 13 }}>
-            Console
+            Dashboard
           </span>
           <div style={{ marginLeft: 'auto' }}>
             <WalletButton />
@@ -137,13 +158,13 @@ function Shell() {
         ) : !address ? (
           <Gate
             title="Connect a wallet"
-            body={`Connect on ${config.chainName} (chain ${config.chainId}). Your wallet pays into the treasury. It never touches an agent.`}
+            body={`${config.chainName}, chain ${config.chainId}. Your wallet pays into the treasury and never touches an agent wallet.`}
             action={<ConnectButtons />}
           />
         ) : !unlocked ? (
           <Gate
             title="Unlock your MIST identity"
-            body="Sign one message. Your MIST secret comes from that signature and stays in this browser, so the same wallet always opens the same treasury."
+            body="Your MIST secret comes from one signature and stays in this browser, so the same wallet always opens the same treasury."
             action={
               <button className="btn" onClick={unlock} disabled={!!task}>
                 Sign to unlock
@@ -151,11 +172,9 @@ function Shell() {
             }
           />
         ) : (
-          <div className="console-grid">
-            <TreasuryPanel />
-            <AgentFleet />
-            <McpAccess />
-            {config.ensParent && <PayEns />}
+          <div className="console-body">
+            <ConsoleNav current={section} />
+            <div className="console-section">{panels[section]}</div>
           </div>
         )}
       </main>
@@ -166,7 +185,7 @@ function Shell() {
 function Gate({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
   return (
     <div className="panel gate">
-      <span className="eyebrow">Console</span>
+      <span className="eyebrow">Dashboard</span>
       <h1>{title}</h1>
       <p className="muted">{body}</p>
       {action}

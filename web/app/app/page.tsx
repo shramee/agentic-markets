@@ -6,7 +6,7 @@ import { makeWagmiConfig } from '@/lib/client/wagmi';
 import { publicConfig } from '@/lib/server/env';
 
 export const dynamic = 'force-dynamic';
-export const metadata: Metadata = { title: 'Console · MIST Agents' };
+export const metadata: Metadata = { title: 'Dashboard · MIST Agents' };
 
 export default async function ConsolePage() {
   const config = await publicConfig();

@@ -23,18 +23,30 @@ export function json(body: unknown, init?: ResponseInit) {
   });
 }
 
+/**
+ * `Cache-Control` for a read that is the same for everyone: a shared cache
+ * serves it for `maxAge` seconds, then for `stale` more while it refreshes.
+ */
+export const publicRead = (maxAge: number, stale: number) => ({ 'cache-control': `public, s-maxage=${maxAge}, stale-while-revalidate=${stale}` });
+
+/** `Cache-Control` for a read no shared cache may keep, such as one that names a one-time Customer key. */
+export const privateRead = { 'cache-control': 'private, no-store' };
+
+/** Errors are never cached. */
+const fail = (body: unknown, status: number) => json(body, { status, headers: { 'cache-control': 'no-store' } });
+
 /** Wraps a handler: HttpError and PolicyError become JSON errors, anything else a 500. */
 export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response>) {
   return async (...args: A) => {
     try {
       return await fn(...args);
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, { status: e.status });
-      if (e instanceof PolicyError) return json({ error: e.message, remainingDailyLimit: e.remaining }, { status: 403 });
+      if (e instanceof HttpError) return fail({ error: e.message }, e.status);
+      if (e instanceof PolicyError) return fail({ error: e.message, remainingDailyLimit: e.remaining }, 403);
       const status = (e as { status?: unknown }).status;
-      if (typeof status === 'number' && status >= 400 && status < 500) return json({ error: (e as Error).message }, { status });
+      if (typeof status === 'number' && status >= 400 && status < 500) return fail({ error: (e as Error).message }, status);
       console.error(e);
-      return json({ error: (e as Error).message ?? 'Internal error' }, { status: 500 });
+      return fail({ error: (e as Error).message ?? 'Internal error' }, 500);
     }
   };
 }
@@ -86,6 +98,6 @@ export function consoleOwner(req: Request): string {
 
 export function ownedAgent(req: Request, id: string): AgentRow {
   const agent = AgentService.get(id);
-  if (!agent || agent.owner_hash !== consoleOwner(req)) throw new HttpError(404, 'No such agent.');
+  if (!agent || agent.owner_hash !== consoleOwner(req)) throw new HttpError(404, 'No such agent wallet.');
   return agent;
 }

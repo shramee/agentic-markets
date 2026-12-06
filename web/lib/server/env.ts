@@ -13,14 +13,17 @@ const opt = (name: string, fallback: string) => process.env[name] || fallback;
 
 let cached: ReturnType<typeof read> | undefined;
 
-/** ENS is on when its parent name, resolver, operator key and RPC are all set. */
+/** ENS is on when its RPC, parent name, registry, resolver and operator key are all set. */
 function readEns() {
-  const names = ['SEPOLIA_RPC_URL', 'ENS_PARENT_NAME', 'ENS_RESOLVER_ADDRESS', 'ENS_OPERATOR_KEY'];
+  const names = ['SEPOLIA_RPC_URL', 'ENS_PARENT_NAME', 'ENS_REGISTRY_ADDRESS', 'ENS_RESOLVER_ADDRESS', 'ENS_OPERATOR_KEY'];
   if (!names.every((n) => process.env[n])) return null;
   return {
     rpcUrl: need('SEPOLIA_RPC_URL'),
     chainId: Number(opt('ENS_CHAIN_ID', '11155111')),
     parent: need('ENS_PARENT_NAME'),
+    /** The parent's `UserRegistry`, which issues its subnames. */
+    registry: need('ENS_REGISTRY_ADDRESS') as Hex,
+    /** The `PermissionedResolver` holding the subnames' records. */
     resolver: need('ENS_RESOLVER_ADDRESS') as Hex,
     operatorKey: need('ENS_OPERATOR_KEY') as Hex,
   };
@@ -31,6 +34,31 @@ export function ensEnv() {
   const ens = env().ens;
   if (!ens) throw Object.assign(new Error('ENS is not configured on this server.'), { status: 404 });
   return ens;
+}
+
+/** The marketplace contracts the indexer reads, or an error for routes that need them. */
+export function marketEnv() {
+  const m = env().market;
+  if (!m) throw Object.assign(new Error('The marketplace is not configured on this server.'), { status: 404 });
+  return m;
+}
+
+function readMarket() {
+  if (!process.env.MARKET_ESCROW_ADDRESS || !process.env.MARKET_REGISTRY_ADDRESS) return null;
+  return {
+    escrow: need('MARKET_ESCROW_ADDRESS') as Hex,
+    registry: need('MARKET_REGISTRY_ADDRESS') as Hex,
+    startBlock: BigInt(opt('MARKET_START_BLOCK', '0')),
+    /** Blocks per `eth_getLogs` page; Hedera's JSON-RPC relay caps the span of one query. */
+    logPageBlocks: BigInt(opt('MARKET_LOG_PAGE_BLOCKS', '1000')),
+    /** The parent of Member names, so a bare label names a Member. */
+    memberParent: process.env.ENS_PARENT_NAME || null,
+    /** The Committee's Hedera account and the EVM address the Escrow knows it by. */
+    committee:
+      process.env.MARKET_COMMITTEE_ACCOUNT && process.env.MARKET_COMMITTEE_ADDRESS
+        ? { account: need('MARKET_COMMITTEE_ACCOUNT'), address: need('MARKET_COMMITTEE_ADDRESS') as Hex }
+        : null,
+  };
 }
 
 function read() {
@@ -63,10 +91,13 @@ function read() {
       slippageBps: Number(opt('SWAP_SLIPPAGE_BPS', '100')),
       /** Native gas bought for an agent when it is funded, in display units. */
       agentGas: opt('AGENT_GAS', '2'),
+      /** Native gas bought for a one-time Customer key when it is funded, in display units. */
+      customerGas: opt('CUSTOMER_GAS', '2'),
     },
     /** Decimals of native value inside the EVM: Hedera's tinybars are 8, while its RPC speaks 18. */
     nativeEvmDecimals: Number(opt('NATIVE_EVM_DECIMALS', chainId === 295 || chainId === 296 ? '8' : '18')),
     ens: readEns(),
+    market: readMarket(),
     keySecret: need('KEY_ENCRYPTION_SECRET'),
     x402PayTo: (process.env.X402_PAY_TO || null) as Hex | null,
     databasePath: opt('DATABASE_PATH', path.resolve(process.cwd(), '.data/agents.db')),
@@ -96,6 +127,8 @@ export async function publicConfig(): Promise<PublicConfig> {
     ensParent: e.ens?.parent ?? null,
     devWallet: e.devWallet,
     agentGas: e.relay.agentGas,
+    market: e.market,
+    customerGas: e.relay.customerGas,
     mcp: { serverPath: e.mcpServerPath, apiUrl: e.publicUrl },
   };
 }

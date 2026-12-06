@@ -16,6 +16,10 @@ export interface PublicConfig {
   devWallet: boolean;
   /** Native gas bought for an agent when it is funded, in display units. */
   agentGas: string;
+  /** The marketplace contracts on this chain, or null when they are not deployed. */
+  market: { registry: Hex; escrow: Hex; committee: { account: string; address: Hex } | null } | null;
+  /** Native gas bought for a one-time Customer key when it is funded, in display units. */
+  customerGas: string;
   /** Where the MCP server runs from, and the API it calls. */
   mcp: { serverPath: string; apiUrl: string };
 }
@@ -29,6 +33,13 @@ export interface TokenInfo {
 export const toUnits = (amount: string | number, decimals: number) => parseUnits(String(amount).trim(), decimals);
 /** Base units -> "12.5". */
 export const fromUnits = (units: bigint | number | string, decimals: number) => formatUnits(BigInt(units), decimals);
+
+/** Base units -> "1,234.50" at the token's decimals. */
+export const formatToken = (units: bigint | number | string, decimals: number, digits = 2) =>
+  Number(formatUnits(BigInt(units), decimals)).toLocaleString(undefined, {
+    minimumFractionDigits: Math.min(digits, decimals),
+    maximumFractionDigits: decimals,
+  });
 
 export function chainOf(c: Pick<PublicConfig, 'chainId' | 'chainName' | 'rpcUrl' | 'nativeSymbol' | 'explorerUrl'>) {
   return defineChain({

@@ -5,15 +5,16 @@ import { randomUUID } from 'node:crypto';
 import { bytesToHex, erc20Abi, formatEther, isAddressEqual, parseEther, parseEventLogs, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { hostName, validLabel } from '@/lib/shared/names';
-import { encodeReceive, open, MIST_RECEIVE_KEY, REVIEWS_KEY, type Envelope } from '@/lib/shared/receive';
+import { encodeReceive, open, MIST_RECEIVE_KEY, type Envelope } from '@/lib/shared/receive';
 import { acceptOpening } from '@/lib/shared/wallet';
-import { balances, formatToken, mistChain } from '../chain';
+import { balances, cachedBalances, forgetBalances, formatToken, mistChain } from '../chain';
 import { db, now, type AgentRow, type TxLogRow, type TxType } from '../db';
 import { env } from '../env';
 import { ME, agentClient, agentKey, agentReceive } from '../mist';
 import { quoteRelay } from '../relay';
 import { encrypt } from '../secrets';
 import { EnsService } from './ens';
+import { MemberService } from './members';
 import { remaining, spentToday, validLimits } from './policy';
 
 export interface CreateAgentInput {
@@ -77,35 +78,54 @@ export const AgentService = {
     return db().prepare('SELECT * FROM agents WHERE owner_hash = ? ORDER BY created_at DESC').all(ownerHash) as unknown as AgentRow[];
   },
 
-  /** Fresh EOA + policy, and `<name>.<parent>` when ENS is on. Funding brings its gas. */
+  /**
+   * Fresh EOA + policy, and `<name>.<parent>` when ENS is on, bound to the EOA on
+   * the MemberRegistry when the marketplace is deployed. Funding brings its gas.
+   * The agent and its key are saved before its name is registered, so a name
+   * that fails to finish is finished by creating the agent again.
+   */
   async create(input: CreateAgentInput) {
     const limitsError = validLimits(input.maxPerTx, input.dailyLimit);
     if (limitsError) throw new Error(limitsError);
     if (!validLabel(input.name)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
-    if (db().prepare('SELECT 1 FROM agents WHERE owner_hash = ? AND name = ?').get(input.ownerHash, input.name)) {
-      throw new Error(`You already have an agent named ${input.name}.`);
-    }
-    const pk = generatePrivateKey();
-    const account = privateKeyToAccount(pk);
     const e = env();
-    let ensSubname: string | null = null;
-    if (e.ens) {
-      const { owner, inbox } = await agentReceive(pk);
-      ensSubname = await EnsService.register(input.name, account.address, {
-        [MIST_RECEIVE_KEY]: encodeReceive({ chainId: e.chainId, reserve: e.book.reserve, owner, inbox: bytesToHex(inbox.publicKey) }),
-        [REVIEWS_KEY]: '[]',
-      });
+    const existing = db().prepare('SELECT * FROM agents WHERE owner_hash = ? AND name = ?').get(input.ownerHash, input.name) as
+      | AgentRow
+      | undefined;
+    if (existing && (existing.ens_subname || !e.ens)) throw new Error(`You already have an agent wallet named ${input.name}.`);
+    let agent = existing;
+    if (!agent) {
+      if (e.ens && (await EnsService.isTaken(input.name))) throw new Error(`${input.name}.${EnsService.parent()} is taken.`);
+      const pk = generatePrivateKey();
+      const id = randomUUID();
+      const at = now();
+      db()
+        .prepare(
+          `INSERT INTO agents (id, owner_hash, name, ens_subname, device, path, address, encrypted_private_key,
+            max_per_tx, daily_limit, spent_today, last_reset_at, created_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        )
+        .run(id, input.ownerHash, input.name, input.device ?? null, input.path ?? null, privateKeyToAccount(pk).address, encrypt(pk), input.maxPerTx, input.dailyLimit, at, at);
+      agent = get(id)!;
     }
-    const id = randomUUID();
-    const at = now();
-    db()
-      .prepare(
-        `INSERT INTO agents (id, owner_hash, name, ens_subname, device, path, address, encrypted_private_key,
-          max_per_tx, daily_limit, spent_today, last_reset_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-      )
-      .run(id, input.ownerHash, input.name, ensSubname, input.device ?? null, input.path ?? null, account.address, encrypt(pk), input.maxPerTx, input.dailyLimit, at, at);
-    return get(id)!;
+    if (!e.ens) return agent;
+    try {
+      const { owner, inbox } = await agentReceive(agentKey(agent));
+      const name = await EnsService.register(agent.name, agent.address as Hex, {
+        [MIST_RECEIVE_KEY]: encodeReceive({ chainId: e.chainId, reserve: e.book.reserve, owner, inbox: bytesToHex(inbox.publicKey) }),
+      });
+      db().prepare('UPDATE agents SET ens_subname = ? WHERE id = ?').run(name, agent.id);
+    } catch (err) {
+      throw new Error(`${agent.name} is saved, but its ENS name did not finish (${(err as Error).message}). Create it again with the same name to finish it.`);
+    }
+    // The name is the Agent's identity; the Hedera binding only gates selling. A
+    // bind that fails here is retried when the Agent lists a Service.
+    if (MemberService.enabled()) {
+      await MemberService.bind(get(agent.id)!.ens_subname!, agent.address as Hex).catch((err) =>
+        console.error(`Could not bind ${agent.name} on MemberRegistry: ${(err as Error).message}`),
+      );
+    }
+    return get(agent.id)!;
   },
 
   /**
@@ -195,7 +215,7 @@ export const AgentService = {
     if (amount === 0n) throw new Error('The shielded inbox is empty.');
     const { native } = await balances(account.address);
     if (!(await client.isMember(e.book.reserve, ME)) && native === 0n) {
-      throw new Error(`The agent signs its own reserve join and holds no ${e.nativeSymbol}: top it up from its card first.`);
+      throw new Error(`The agent wallet signs its own reserve join and holds no ${e.nativeSymbol}.`);
     }
     await ensureMember();
     const gas = native < parseEther(e.relay.agentGas) / 2n ? e.relay.agentGas : '0';
@@ -220,12 +240,13 @@ export const AgentService = {
       return { txHash: receipt.transactionHash, amount: received, quote };
     } finally {
       save();
+      forgetBalances(account.address);
     }
   },
 
   async view(agent: AgentRow): Promise<AgentView> {
     const synced = await AgentService.syncInbox(agent);
-    const [{ usdc, native }, shielded] = await Promise.all([balances(synced.address as Hex), AgentService.shieldedBalance(synced)]);
+    const [{ usdc, native }, shielded] = await Promise.all([cachedBalances(synced.address as Hex), AgentService.shieldedBalance(synced)]);
     return {
       id: synced.id,
       name: synced.name,

@@ -45,14 +45,12 @@ export function McpAccess() {
   return (
     <section className="panel mcp">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">02</span>MCP access
-        </h2>
+        <h2>MCP access</h2>
       </div>
       <div className="panel-body">
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>
-          One key for all your agents. Each MCP host sends its device name and agent path, and runs as the agent bound to them.
-          A new device or folder gets its own agent automatically.
+          One key for all your agent wallets. Each MCP host sends its device name and agent path, and runs as the agent wallet bound to them.
+          A new device or folder gets its own agent wallet automatically.
         </p>
 
         <div className="stack-sm">
@@ -98,7 +96,7 @@ export function McpAccess() {
         <div className="stack-sm">
           <strong style={{ fontSize: 13 }}>4. Ask the agent to call get_agent_wallet</strong>
           <span className="faint" style={{ fontSize: 12 }}>
-            The first call from a new device and path creates its agent; fund it from its card. Tools:{' '}
+            The first call from a new device and path creates its agent wallet; fund it from its card. Tools:{' '}
             {mcpTools(!!config.ensParent).map((t, i) => (
               <span key={t.name}>
                 {i > 0 && ', '}

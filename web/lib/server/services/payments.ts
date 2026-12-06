@@ -5,7 +5,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { rand } from '@mistcash/sdk';
 import { fromUnits } from '@/lib/shared/config';
 import { ownerName, seal, type NoteOpening } from '@/lib/shared/receive';
-import { balances, formatToken, parseToken, sendFrom, tokenInfo } from '../chain';
+import { balances, forgetBalances, formatToken, parseToken, sendFrom, tokenInfo } from '../chain';
 import { db, now, type AgentRow } from '../db';
 import { env } from '../env';
 import { agentClient, agentKey } from '../mist';
@@ -32,7 +32,7 @@ async function units(amount: string | number): Promise<number> {
   return Number(u);
 }
 
-async function enforce(agent: AgentRow, amount: number) {
+export async function enforce(agent: AgentRow, amount: number) {
   const { decimals, symbol } = await tokenInfo();
   const r = check(agent, amount, (u) => `${fromUnits(u, decimals)} ${symbol}`);
   if (!r.ok) throw new PolicyError(r.reason, r.remaining);
@@ -44,12 +44,12 @@ export function deliver(name: string, envelope: unknown) {
 }
 
 /** Runs a write the agent signs, naming an empty gas tank as the reason it fails. */
-async function withGas<T>(fn: () => Promise<T>): Promise<T> {
+export async function withGas<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
     if (/insufficient (funds|balance)|INSUFFICIENT_PAYER_BALANCE/i.test((e as Error).message)) {
-      throw new PolicyError(`The agent is out of ${env().nativeSymbol} for gas: its owner tops it up from the console.`, 0);
+      throw new PolicyError(`The agent wallet is out of ${env().nativeSymbol} for gas.`, 0);
     }
     throw e;
   }
@@ -64,6 +64,7 @@ async function transferFrom(agent: AgentRow, to: string, amount: number): Promis
       data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(to), BigInt(amount)] }),
     }),
   );
+  forgetBalances(to);
   return sent.receipt.transactionHash;
 }
 
@@ -87,7 +88,7 @@ export const PaymentService = {
     const amount = await units(amountTokens);
     if (amount <= 0) throw new PolicyError('Enter an amount above zero.', 0);
     const { usdc } = await balances(agent.address as Hex);
-    if (BigInt(amount) > usdc) throw new PolicyError(`The agent holds ${await formatToken(usdc)}.`, 0);
+    if (BigInt(amount) > usdc) throw new PolicyError(`The agent wallet holds ${await formatToken(usdc)}.`, 0);
     const txHash = await transferFrom(agent, to, amount);
     AgentService.log(agent.id, 'withdraw', getAddress(to), amount, txHash);
     return { txHash, amount };
