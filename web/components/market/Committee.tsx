@@ -19,6 +19,8 @@ import {
 interface Caseload {
   escrow: string;
   committee: { account: string; address: string } | null;
+  /** The chain's latest block time, unix seconds. */
+  now: number;
   cases: DisputeCase[];
 }
 
@@ -34,12 +36,16 @@ const CHECK_LABEL: Record<RevealCheck, { text: string; tag: string }> = {
 export function Committee({ config }: { config: PublicConfig }) {
   const [data, setData] = useState<Caseload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Chain time, kept ticking between loads so deadlines update while the page is open.
+  const [skew, setSkew] = useState(0);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
 
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/market/committee', { cache: 'no-store' });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? res.statusText);
+      setSkew(body.now - Math.floor(Date.now() / 1000));
       setData(body);
       setError(null);
     } catch (e) {
@@ -52,6 +58,13 @@ export function Committee({ config }: { config: PublicConfig }) {
     const timer = setInterval(() => void load(), 10_000);
     return () => clearInterval(timer);
   }, [load]);
+
+  useEffect(() => {
+    const tick = () => setNow(Math.floor(Date.now() / 1000) + skew);
+    tick();
+    const timer = setInterval(tick, 1_000);
+    return () => clearInterval(timer);
+  }, [skew]);
 
   const open = data?.cases.filter((c) => c.job.status === 'Disputed') ?? [];
   const ruled = data?.cases.filter((c) => c.job.status === 'Ruled') ?? [];
@@ -110,7 +123,7 @@ export function Committee({ config }: { config: PublicConfig }) {
           ) : open.length === 0 ? (
             <div className="empty">No Job is in Dispute.</div>
           ) : (
-            open.map((c) => <Dispute key={c.job.id} c={c} config={config} escrow={data.escrow} committee={committee} />)
+            open.map((c) => <Dispute key={c.job.id} c={c} config={config} escrow={data.escrow} committee={committee} now={now} />)
           )}
         </div>
       </section>
@@ -128,7 +141,7 @@ export function Committee({ config }: { config: PublicConfig }) {
           ) : ruled.length === 0 ? (
             <div className="empty">The Committee has not ruled yet.</div>
           ) : (
-            ruled.map((c) => <Dispute key={c.job.id} c={c} config={config} escrow={data.escrow} committee={committee} />)
+            ruled.map((c) => <Dispute key={c.job.id} c={c} config={config} escrow={data.escrow} committee={committee} now={now} />)
           )}
         </div>
       </section>
@@ -136,11 +149,10 @@ export function Committee({ config }: { config: PublicConfig }) {
   );
 }
 
-function Dispute({ c, config, escrow, committee }: { c: DisputeCase; config: PublicConfig; escrow: string; committee: Caseload['committee'] }) {
+function Dispute({ c, config, escrow, committee, now }: { c: DisputeCase; config: PublicConfig; escrow: string; committee: Caseload['committee']; now: number }) {
   const { job } = c;
   const decimals = config.token.decimals;
   const money = (v: bigint | string) => `${fromUnits(v, decimals)} ${config.token.symbol}`;
-  const [now] = useState(() => Math.floor(Date.now() / 1000));
   const can = canRule(job, now);
   const ruledStatus = job.status === 'Ruled';
 
@@ -286,7 +298,7 @@ function RulingForm({
       )}
       {'error' in prepared ? (
         reason.trim() || !Number.isInteger(n) ? <div className="notice error">{prepared.error}</div> : null
-      ) : (
+      ) : !can.ok ? null : (
         <>
           <CodeBlock label={`Sign with the Committee's member keys (${committee?.account})`} code={prepared.ruling.command} />
           <div className="fee-note faint">
