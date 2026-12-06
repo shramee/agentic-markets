@@ -4,11 +4,12 @@ import { MarketService } from '@/lib/server/services/market';
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** One Service, paused or not. */
+/** One Service, paused or not, with its Provider's Reputation (null while the index catches up for the first time). */
 export const GET = handle(async (_req: Request, ctx: Ctx) => {
   const service = MarketService.get((await ctx.params).id);
   if (!service) throw new HttpError(404, 'No such Service.');
-  return json({ service });
+  const reputations = await MarketService.reputations([service]);
+  return json({ service, reputation: reputations?.[service.provider] ?? null });
 });
 
 /** Edit terms and/or pause (`paused: true`) or resume a Service the caller owns. */
