@@ -46,7 +46,7 @@ export default function Landing() {
             <a href="#quick-start">Quick start</a>
             <Link href="/market">Market</Link>
             <Link href="/app" className="btn sm">
-              Open console
+              Dashboard
             </Link>
           </nav>
         </div>
@@ -64,7 +64,7 @@ export default function Landing() {
             </p>
             <div className="row wrap-row">
               <Link href="/app" className="btn">
-                Launch the console →
+                Launch the dashboard →
               </Link>
               <a href="#architecture" className="btn ghost">
                 See how it works

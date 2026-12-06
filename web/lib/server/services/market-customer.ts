@@ -119,7 +119,7 @@ export const MarketCustomer = {
     await enforce(agent, price);
     const { usdc, native } = await balances(agent.address as Hex);
     if (usdc < terms.price) throw new MarketError(402, `The agent holds ${await formatToken(usdc)}; ${service.title} costs ${await formatToken(terms.price)}.`);
-    if (native === 0n) throw new MarketError(402, 'The agent holds no gas to approve and fund the Job: its owner tops it up from the console.');
+    if (native === 0n) throw new MarketError(402, 'The agent holds no gas to approve and fund the Job: its owner tops it up from the dashboard.');
 
     const account = privateKeyToAccount(agentKey(agent));
     const { publicClient } = mistChain();

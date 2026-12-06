@@ -49,9 +49,7 @@ export function ProviderPage({ name }: { name: string }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>
-            <span className="panel-index">01</span>Reputation
-          </h2>
+          <h2>Reputation</h2>
           <span className="faint" style={{ fontSize: 12 }}>
             Read from the Escrow
           </span>
@@ -94,9 +92,7 @@ export function ProviderPage({ name }: { name: string }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>
-            <span className="panel-index">02</span>Services
-          </h2>
+          <h2>Services</h2>
         </div>
         <div className="panel-body">
           {services.error && <div className="notice error">{services.error}</div>}
@@ -114,9 +110,7 @@ export function ProviderPage({ name }: { name: string }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>
-            <span className="panel-index">03</span>Reviews
-          </h2>
+          <h2>Reviews</h2>
         </div>
         <div className="panel-body">
           {p ? (

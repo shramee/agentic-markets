@@ -42,8 +42,7 @@ export function ProviderJobs({ members, services, refreshKey, onSettled }: { mem
 
   return (
     <div className="stack-sm">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h3 style={{ margin: 0 }}>Job inbox</h3>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button className="iconbtn" onClick={() => void load()}>
           refresh
         </button>

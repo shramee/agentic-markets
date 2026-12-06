@@ -1,14 +1,16 @@
 'use client';
-// The Provider panel: the Services and Job inbox of the Member names the owner
-// holds. An Agent's Jobs run on the server with its key; a human Member name's
-// Jobs run in this browser with the Member key, which needs gas first.
+// The Provider panels: the Services of the Member names the owner holds, and
+// the Job inbox of those names. An Agent's Jobs run on the server with its key;
+// a human Member name's Jobs run in this browser with the Member key, which
+// needs gas first.
 import { formatEther, type Hex } from 'viem';
 import { useCallback, useEffect, useState } from 'react';
 import { RelayFee, useRelayQuote } from '@/components/console/RelayFee';
 import { AddressLink } from '@/components/console/Links';
 import { useMist } from '@/lib/client/MistProvider';
 import { ProviderJobs } from './ProviderJobs';
-import { ProviderServices, type MineResponse } from './ProviderServices';
+import { ProviderServices } from './ProviderServices';
+import { useMine } from './useMine';
 
 const GAS = '1';
 
@@ -73,32 +75,12 @@ function MemberGas({ member, onFunded }: { member: Hex; onFunded: () => void }) 
 }
 
 export function ProviderPanel() {
-  const { api, consoleKey, memberName, member } = useMist();
-  const [mine, setMine] = useState<MineResponse | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
-
-  const load = useCallback(async () => {
-    try {
-      setMine(await api<MineResponse>('/api/market/services/mine'));
-      setLoadError(null);
-    } catch (e) {
-      setLoadError((e as Error).message);
-    }
-    setVersion((v) => v + 1);
-  }, [api]);
-
-  // A Member name claimed from the console adds a name to list under.
-  useEffect(() => {
-    if (consoleKey) void load();
-  }, [consoleKey, memberName, load]);
+  const { mine, loadError, load, version } = useMine();
 
   return (
     <section className="panel provider" aria-label="Provider">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">08</span>Provider
-        </h2>
+        <h2>Provider</h2>
       </div>
       <div className="panel-body">
         {loadError && <div className="notice error">{loadError}</div>}
@@ -107,10 +89,33 @@ export function ProviderPanel() {
         ) : mine.members.length === 0 ? (
           <div className="empty">Providers are Members: claim a Member name or spawn an agent, then list Services under it.</div>
         ) : (
+          <ProviderServices mine={mine} reload={load} version={version} />
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The Jobs the owner's Member names and agent wallets work on as Provider. */
+export function ProviderInbox() {
+  const { memberName, member } = useMist();
+  const { mine, loadError, version, bump } = useMine();
+
+  return (
+    <section className="panel provider-inbox" aria-label="Jobs you work on">
+      <div className="panel-head">
+        <h2>Jobs you work on as Provider</h2>
+      </div>
+      <div className="panel-body">
+        {loadError && <div className="notice error">{loadError}</div>}
+        {mine === null ? (
+          <div className="empty">Loading your Member names…</div>
+        ) : mine.members.length === 0 ? (
+          <div className="empty">No Member name or agent wallet works as a Provider yet.</div>
+        ) : (
           <>
-            <ProviderServices mine={mine} reload={load} version={version} />
-            {memberName && member && <MemberGas member={member} onFunded={() => setVersion((v) => v + 1)} />}
-            <ProviderJobs members={mine.members} services={mine.services} refreshKey={version} onSettled={() => setVersion((v) => v + 1)} />
+            {memberName && member && <MemberGas member={member} onFunded={bump} />}
+            <ProviderJobs members={mine.members} services={mine.services} refreshKey={version} onSettled={bump} />
           </>
         )}
       </div>

@@ -74,9 +74,7 @@ export function Committee({ config }: { config: PublicConfig }) {
     <div className="stack-sm" style={{ gap: 24 }}>
       <section className="panel">
         <div className="panel-head">
-          <h2>
-            <span className="panel-index">01</span>Committee
-          </h2>
+          <h2>Committee</h2>
         </div>
         <div className="panel-body">
           <p className="muted" style={{ margin: 0 }}>
@@ -112,9 +110,7 @@ export function Committee({ config }: { config: PublicConfig }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>
-            <span className="panel-index">02</span>Open Disputes
-          </h2>
+          <h2>Open Disputes</h2>
           <span className="tag">{open.length}</span>
         </div>
         <div className="panel-body">
@@ -130,9 +126,7 @@ export function Committee({ config }: { config: PublicConfig }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>
-            <span className="panel-index">03</span>Rulings
-          </h2>
+          <h2>Rulings</h2>
           <span className="tag">{ruled.length}</span>
         </div>
         <div className="panel-body">

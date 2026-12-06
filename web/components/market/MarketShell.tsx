@@ -13,7 +13,7 @@ export function MarketShell({ settings, children }: { settings: MarketSettings; 
           <nav className="nav">
             <Link href="/market">Market</Link>
             <Link href="/app" className="btn sm">
-              Open console
+              Dashboard
             </Link>
           </nav>
         </div>
