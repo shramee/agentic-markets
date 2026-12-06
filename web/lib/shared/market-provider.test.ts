@@ -14,6 +14,7 @@ import {
   jobActions,
   openJobDocuments,
   respondToDispute,
+  viewJob,
   type DocumentStore,
   type ProviderSigner,
 } from './market-provider';
@@ -115,6 +116,12 @@ describe('checkTerms', () => {
 });
 
 describe('jobActions', () => {
+  it('offers deliver again after a Revision, and lists the Revision note', () => {
+    const j = job({ status: 'Accepted', acceptBy: null, deliverBy: 9000, revised: true, deliveryHash: hash(2), revisionHash: hash(3) });
+    expect(jobActions(j, 8000)).toEqual([{ action: 'deliver', until: 9000 }]);
+    expect(documentRefs(j).map((r) => r.label)).toEqual(['Brief', 'Delivery', 'Revision note']);
+  });
+
   it('opens accept and decline until acceptBy, inclusive', () => {
     expect(jobActions(job(), 2000).map((a) => a.action)).toEqual(['accept', 'decline']);
     expect(jobActions(job(), 2001)).toEqual([]);
@@ -266,6 +273,18 @@ describe('deliverJob and respondToDispute', () => {
     ]);
   });
 
+  it('delivers again after a Revision, opening the Revision note', async () => {
+    const h = harness();
+    const brief = await storeBrief(h);
+    const note = await sealDocument({ kind: 'revision', jobId: 3n, customer, provider, body: 'Add the numbers.', inboxes });
+    h.docs.set(note.hash, { hash: note.hash, kind: 'revision', jobId: '3', customer, provider, author: 'customer', inboxes, envelopes: note.envelopes, revealed: false, createdAt: '' });
+    const j = { ...accepted(brief.hash), revised: true, revisionHash: note.hash };
+    const docs = await openJobDocuments(h.signer, h.store, j);
+    expect(docs.find((d) => d.label === 'Revision note')).toMatchObject({ state: 'ok', body: 'Add the numbers.' });
+    const r = await deliverJob({ signer: h.signer, store: h.store, job: j, body: 'Second try.', at: 4000 });
+    expect(h.sent).toEqual([{ fn: 'deliver', args: [3n, r.deliveryHash] }]);
+  });
+
   it('stores nothing after the deadline or for an empty body', async () => {
     const h = harness();
     const brief = await storeBrief(h);
@@ -289,5 +308,27 @@ describe('deliverJob and respondToDispute', () => {
     const r = await respondToDispute({ signer: h.signer, store: h.store, job: j, body: 'The brief was met.', at: 8000 });
     expect(h.sent).toEqual([{ fn: 'respond', args: [3n, r.responseHash] }]);
     await expect(respondToDispute({ signer: h.signer, store: h.store, job: j, body: 'late', at: 8001 })).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('viewJob', () => {
+  it('gathers terms, actions at the given chain time and opened documents', async () => {
+    const h = harness();
+    const brief = await storeBrief(h);
+    const j = job({ briefHash: brief.hash });
+    const v = await viewJob({ signer: h.signer, store: h.store, job: j, services: [service()], format: usdc, at: 1500 });
+    expect(v.terms.ok).toBe(true);
+    expect(v.actions.map((a) => a.action)).toEqual(['accept', 'decline']);
+    expect(v.documents[0]).toMatchObject({ label: 'Brief', state: 'ok' });
+    expect((await viewJob({ signer: h.signer, store: h.store, job: j, services: [service()], format: usdc, at: 2001 })).actions).toEqual([]);
+  });
+
+  it('opens a Dispute statement', async () => {
+    const h = harness();
+    const brief = await storeBrief(h);
+    const d = await sealDocument({ kind: 'dispute', jobId: 3n, customer, provider, body: 'Not what I asked.', inboxes });
+    h.docs.set(d.hash, { hash: d.hash, kind: 'dispute', jobId: '3', customer, provider, author: 'customer', inboxes, envelopes: d.envelopes, revealed: false, createdAt: '' });
+    const v = await viewJob({ signer: h.signer, store: h.store, job: job({ briefHash: brief.hash, status: 'Disputed', acceptBy: null, disputeHash: d.hash, respondBy: 9000 }), services: [service()], format: usdc, at: 100 });
+    expect(v.documents.find((x) => x.label === 'Dispute statement')).toMatchObject({ state: 'ok', body: 'Not what I asked.' });
   });
 });

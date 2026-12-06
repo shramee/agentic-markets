@@ -7,7 +7,6 @@
 import { bytesToHex, getAddress, isAddressEqual, type Address, type Hex } from 'viem';
 import type { ServiceView } from './market';
 import {
-  DOCUMENT_KINDS,
   checkReveal,
   openDocument,
   sealDocument,
@@ -102,13 +101,9 @@ export interface DocumentStore {
   store(request: StoreDocumentRequest): Promise<unknown>;
 }
 
-/** The Dispute statement's kind, when this build knows it. */
-const DISPUTE_KIND = (DOCUMENT_KINDS as readonly string[]).includes('dispute') ? ('dispute' as DocumentKind) : null;
-
 export interface DocumentRef {
   label: string;
-  /** Null for a document whose kind this build cannot open. */
-  kind: DocumentKind | null;
+  kind: DocumentKind;
   hash: Hex;
 }
 
@@ -117,14 +112,14 @@ export function documentRefs(job: JobView): DocumentRef[] {
   const refs: DocumentRef[] = [{ label: 'Brief', kind: 'brief', hash: job.briefHash }];
   if (job.deliveryHash) refs.push({ label: 'Delivery', kind: 'delivery', hash: job.deliveryHash });
   if (job.revisionHash) refs.push({ label: 'Revision note', kind: 'revision', hash: job.revisionHash });
-  if (job.disputeHash) refs.push({ label: 'Dispute statement', kind: DISPUTE_KIND, hash: job.disputeHash });
+  if (job.disputeHash) refs.push({ label: 'Dispute statement', kind: 'dispute', hash: job.disputeHash });
   if (job.responseHash) refs.push({ label: 'Your response', kind: 'response', hash: job.responseHash });
   return refs;
 }
 
 export interface OpenedDocument extends DocumentRef {
   /** `ok`: opened and checked against the Job and the hash on chain. */
-  state: 'ok' | 'missing' | 'unreadable' | 'unsupported';
+  state: 'ok' | 'missing' | 'unreadable';
   body: string | null;
 }
 
@@ -132,7 +127,6 @@ export interface OpenedDocument extends DocumentRef {
 export async function openJobDocuments(signer: ProviderSigner, store: DocumentStore, job: JobView): Promise<OpenedDocument[]> {
   return Promise.all(
     documentRefs(job).map(async (ref): Promise<OpenedDocument> => {
-      if (!ref.kind) return { ...ref, state: 'unsupported', body: null };
       const doc = await store.get(ref.hash);
       if (!doc) return { ...ref, state: 'missing', body: null };
       const opening = await openDocument(signer.inbox.secretKey, doc.envelopes.provider, ref.kind, ref.hash);
@@ -162,6 +156,16 @@ export interface ProviderJob {
   documents: OpenedDocument[];
 }
 
+/** The Job as its Provider sees it: terms check, what is open at chain time `at`, and its documents opened with the signer's inbox. */
+export async function viewJob(c: { signer: ProviderSigner; store: DocumentStore; job: JobView; services: ServiceView[]; format: (units: string | number) => string; at: number }): Promise<ProviderJob> {
+  return {
+    job: c.job,
+    terms: checkTerms(c.job, c.services, c.format),
+    actions: jobActions(c.job, c.at),
+    documents: await openJobDocuments(c.signer, c.store, c.job),
+  };
+}
+
 // ── Actions ────────────────────────────────────────────────────────────────
 
 function requireProvider(signer: ProviderSigner, job: JobView) {
@@ -174,11 +178,9 @@ export interface ProviderCall {
   signer: ProviderSigner;
   store: DocumentStore;
   job: JobView;
-  /** Unix seconds; defaults to now. */
-  at?: number;
+  /** Chain time in unix seconds (the latest block's), the clock the Escrow's windows run on. */
+  at: number;
 }
-
-const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 /**
  * Accepts the Job, which starts its delivery deadline. When its terms match
@@ -187,7 +189,7 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
  */
 export async function acceptJob(c: ProviderCall & { terms: TermsCheck; acceptTerms?: boolean }): Promise<{ txHash: Hex }> {
   requireProvider(c.signer, c.job);
-  requireAction(c.job, 'accept', c.at ?? nowSeconds());
+  requireAction(c.job, 'accept', c.at);
   if (!c.terms.ok && !c.acceptTerms) {
     throw new ProviderError(409, `Job #${c.job.id} carries terms none of your Services list: ${c.terms.problems.join(' | ')}. Decline it, or accept with acceptTerms to take them as they are.`);
   }
@@ -197,7 +199,7 @@ export async function acceptJob(c: ProviderCall & { terms: TermsCheck; acceptTer
 /** Declines the Job; the Customer is refunded in full. */
 export async function declineJob(c: ProviderCall): Promise<{ txHash: Hex }> {
   requireProvider(c.signer, c.job);
-  requireAction(c.job, 'decline', c.at ?? nowSeconds());
+  requireAction(c.job, 'decline', c.at);
   return { txHash: await c.signer.writeEscrow('decline', [BigInt(c.job.id)]) };
 }
 
@@ -210,7 +212,7 @@ function requireBody(body: unknown, label: string): string {
 export async function deliverJob(c: ProviderCall & { body: unknown }): Promise<{ txHash: Hex; deliveryHash: Hex }> {
   const body = requireBody(c.body, 'The Delivery');
   requireProvider(c.signer, c.job);
-  requireAction(c.job, 'deliver', c.at ?? nowSeconds());
+  requireAction(c.job, 'deliver', c.at);
   const deliveryHash = await sealToBothParties(c.signer, c.store, c.job, 'delivery', body);
   return { deliveryHash, txHash: await c.signer.writeEscrow('deliver', [BigInt(c.job.id), deliveryHash]) };
 }
@@ -219,7 +221,7 @@ export async function deliverJob(c: ProviderCall & { body: unknown }): Promise<{
 export async function respondToDispute(c: ProviderCall & { body: unknown }): Promise<{ txHash: Hex; responseHash: Hex }> {
   const body = requireBody(c.body, 'The response');
   requireProvider(c.signer, c.job);
-  requireAction(c.job, 'respond', c.at ?? nowSeconds());
+  requireAction(c.job, 'respond', c.at);
   const responseHash = await sealToBothParties(c.signer, c.store, c.job, 'response', body);
   return { responseHash, txHash: await c.signer.writeEscrow('respond', [BigInt(c.job.id), responseHash]) };
 }

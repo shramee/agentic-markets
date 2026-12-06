@@ -14,8 +14,7 @@ import {
   checkTerms,
   declineJob,
   deliverJob,
-  jobActions,
-  openJobDocuments,
+  viewJob,
   respondToDispute,
   type DocumentStore,
   type ProviderJob,
@@ -23,7 +22,7 @@ import {
   type TermsCheck,
 } from '../../shared/market-provider';
 import { inboxKeys } from '../../shared/receive';
-import { sendFrom, tokenInfo } from '../chain';
+import { mistChain, sendFrom, tokenInfo } from '../chain';
 import type { AgentRow } from '../db';
 import { marketEnv } from '../env';
 import { agentKey } from '../mist';
@@ -64,14 +63,19 @@ async function jobOf(id: string): Promise<JobView> {
   return job;
 }
 
+/** The Agent's Services, paused ones included. */
+const servicesOf = (agent: { ens_subname: string }) => MarketService.list({ words: [], provider: agent.ens_subname, sort: 'newest', limit: 100, offset: 0 }, true);
+
 /** How the Job's on-chain price and delivery time compare with the Agent's Services. */
 async function termsOf(agent: AgentRow & { ens_subname: string }, job: JobView): Promise<TermsCheck> {
   const { decimals, symbol } = await tokenInfo();
-  const services = MarketService.list({ words: [], provider: agent.ens_subname, sort: 'newest', limit: 100, offset: 0 }, true);
-  return checkTerms(job, services, (u) => `${fromUnits(u, decimals)} ${symbol}`);
+  return checkTerms(job, servicesOf(agent), (u) => `${fromUnits(u, decimals)} ${symbol}`);
 }
 
 type Provider = AgentRow & { ens_subname: string };
+
+/** The latest block's time in unix seconds: the clock the Escrow's windows run on. */
+const chainNow = async () => Number((await mistChain().publicClient.getBlock()).timestamp);
 
 export const ProviderService = {
   /** The Job, read after the index has caught up with the chain. */
@@ -79,21 +83,25 @@ export const ProviderService = {
 
   /** The Job as its Provider sees it: terms check, open actions and the documents opened with the Agent's inbox. */
   async view(agent: Provider, job: JobView): Promise<ProviderJob> {
-    return {
+    const { decimals, symbol } = await tokenInfo();
+    return viewJob({
+      signer: agentSigner(agent),
+      store: documents,
       job,
-      terms: await termsOf(agent, job),
-      actions: jobActions(job, Math.floor(Date.now() / 1000)),
-      documents: await openJobDocuments(agentSigner(agent), documents, job),
-    };
+      services: servicesOf(agent),
+      format: (u) => `${fromUnits(u, decimals)} ${symbol}`,
+      at: await chainNow(),
+    });
   },
 
   async accept(agent: Provider, job: JobView, acceptTerms: boolean) {
-    return acceptJob({ signer: agentSigner(agent), store: documents, job, terms: await termsOf(agent, job), acceptTerms });
+    const terms = await termsOf(agent, job);
+    return acceptJob({ signer: agentSigner(agent), store: documents, job, terms, acceptTerms, at: await chainNow() });
   },
 
-  decline: (agent: AgentRow, job: JobView) => declineJob({ signer: agentSigner(agent), store: documents, job }),
+  decline: async (agent: AgentRow, job: JobView) => declineJob({ signer: agentSigner(agent), store: documents, job, at: await chainNow() }),
 
-  deliver: (agent: AgentRow, job: JobView, body: unknown) => deliverJob({ signer: agentSigner(agent), store: documents, job, body }),
+  deliver: async (agent: AgentRow, job: JobView, body: unknown) => deliverJob({ signer: agentSigner(agent), store: documents, job, body, at: await chainNow() }),
 
-  respond: (agent: AgentRow, job: JobView, body: unknown) => respondToDispute({ signer: agentSigner(agent), store: documents, job, body }),
+  respond: async (agent: AgentRow, job: JobView, body: unknown) => respondToDispute({ signer: agentSigner(agent), store: documents, job, body, at: await chainNow() }),
 };
