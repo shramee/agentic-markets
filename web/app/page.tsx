@@ -44,6 +44,7 @@ export default function Landing() {
             <a href="#features">Features</a>
             <a href="#architecture">Architecture</a>
             <a href="#quick-start">Quick start</a>
+            <Link href="/market">Market</Link>
             <Link href="/app" className="btn sm">
               Open console
             </Link>

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { WagmiProvider, useAccount, useConnect, useConnectors, useDisconnect, useSwitchChain, type State } from 'wagmi';
 import { Brand } from '@/components/Brand';
+import { CustomerJobs } from '@/components/market/CustomerJobs';
 import { HireService } from '@/components/market/HireService';
 import { ShieldRefunds } from '@/components/market/ShieldRefunds';
 import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
@@ -160,6 +161,7 @@ function Shell() {
             {config.ensParent && <PayEns />}
             {config.market && <HireService />}
             {config.market && <ShieldRefunds />}
+            {config.market && <CustomerJobs />}
           </div>
         )}
       </main>
