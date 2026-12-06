@@ -112,6 +112,11 @@ export const MarketService = {
     return view(row(id)!);
   },
 
+  /** Every Member name with a Service. */
+  providers(): string[] {
+    return (db().prepare('SELECT DISTINCT provider FROM services').all() as { provider: string }[]).map((r) => r.provider);
+  },
+
   /**
    * Services matching the search; paused ones only when `includePaused`, and
    * only those of the Member names in `within` when it is given. Sorting and

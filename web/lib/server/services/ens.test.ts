@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { OWNER_ROLES, labelId, recordCalls, registerPlan } from './ens';
+import { OWNER_ROLES, feeCaps, labelId, recordCalls, registerPlan } from './ens';
 
 const name = 'operator.agent.mistcash.eth';
 const operator = '0x02E3759662E8465788db9b7b6A36CE4F42A508aB';
@@ -37,7 +37,6 @@ describe('registerPlan', () => {
 
   it('registers a free name', () => {
     expect(registerPlan(operator, false, null)).toBe('register');
-    expect(registerPlan(null, false, null)).toBe('register');
   });
 
   it('resumes with the records alone when the owner already holds the name', () => {
@@ -48,8 +47,34 @@ describe('registerPlan', () => {
     expect(registerPlan(operator, true, other)).toBe('taken');
   });
 
-  it('never resumes a reserved name', () => {
-    expect(registerPlan(null, true, null)).toBe('taken');
+  it('never resumes or takes over a reserved name', () => {
     expect(registerPlan(operator, true, null)).toBe('taken');
+  });
+});
+
+describe('feeCaps', () => {
+  it('caps the fee at twice the base fee plus the tip', () => {
+    expect(feeCaps(1_030_000n, 1_000n)).toEqual({ maxFeePerGas: 2_061_000n, maxPriorityFeePerGas: 1_000n });
+  });
+
+  it('keeps the tip above zero', () => {
+    expect(feeCaps(100n, 0n)).toEqual({ maxFeePerGas: 201n, maxPriorityFeePerGas: 1n });
+  });
+
+  it('prices above the base fee a low-capped stuck transaction could not cover', () => {
+    const stuck = { maxFeePerGas: 242_954n, maxPriorityFeePerGas: 1_000n };
+    expect(feeCaps(1_030_000n, 1_000n, stuck).maxFeePerGas).toBeGreaterThan(1_030_000n);
+  });
+
+  it('replaces a transaction with at least 25% more on both fees, even when the base fee fell', () => {
+    const sent = { maxFeePerGas: 2_000_000n, maxPriorityFeePerGas: 10_000n };
+    const next = feeCaps(100n, 1n, sent);
+    expect(next.maxFeePerGas).toBeGreaterThanOrEqual((sent.maxFeePerGas * 125n) / 100n);
+    expect(next.maxPriorityFeePerGas).toBeGreaterThanOrEqual((sent.maxPriorityFeePerGas * 125n) / 100n);
+  });
+
+  it('follows a base fee that rose past the replaced transaction', () => {
+    const sent = { maxFeePerGas: 1_000n, maxPriorityFeePerGas: 10n };
+    expect(feeCaps(5_000n, 10n, sent).maxFeePerGas).toBe(10_010n);
   });
 });

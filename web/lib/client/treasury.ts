@@ -4,7 +4,7 @@
 // the quote's `swapToFeeAmount` on Uniswap for the relayer's fee
 // (docs/relay-middleware.md). A private send pays with a fee withdrawal first.
 import { bytesToHex, getAddress, hexToBytes, isAddress, type Hex } from 'viem';
-import { rand, type ManagerApproval, type MistClient } from '@mistcash/sdk';
+import { MistClient, ownerOf, rand, type ChainAdapter, type ManagerApproval, type Note } from '@mistcash/sdk';
 import { ownerName, seal, type Envelope, type MistReceive, type NoteOpening } from '@/lib/shared/receive';
 import { termsOf, type RelayQuote } from '@/lib/shared/relay';
 import { payNextSendWith } from './chain';
@@ -33,6 +33,8 @@ export class MistTreasuryService {
   constructor(
     readonly client: MistClient,
     readonly reserve: Hex,
+    /** The MIST secret the Treasury's note owner comes from. */
+    private readonly secret: string,
   ) {}
 
   isMember() {
@@ -49,6 +51,28 @@ export class MistTreasuryService {
   async addToTreasury(amount: bigint) {
     await this.ensureMember();
     return this.client.deposit({ reserve: this.reserve, id: ME, amount, blinding: rand() });
+  }
+
+  /**
+   * Shield USDC held by a one-time Customer key: the key deposits a note the
+   * Treasury owns, sending through `chain` and paying its own gas. The key
+   * need not join the reserve to deposit, and the deposit names no Treasury on
+   * chain. The note joins the Treasury's notes.
+   */
+  async shieldFrom(chain: ChainAdapter, amount: bigint): Promise<Note> {
+    const { client } = this;
+    const owner = await ownerOf(ME, { secret: this.secret, hash2: client.prover.hash2 });
+    const key = new MistClient({
+      book: client.book,
+      chainId: client.chainId,
+      chain,
+      prover: client.prover,
+      // A `0x` name is a note owner: the Treasury's MIST owner field as hex.
+      addressOf: (name) => name as Hex,
+    });
+    const note = { ...(await key.deposit({ reserve: this.reserve, id: ownerName(owner), amount, blinding: rand() })), id: ME };
+    client.notes.push(note);
+    return note;
   }
 
   /** Spendable shielded balance, in USDC base units. */

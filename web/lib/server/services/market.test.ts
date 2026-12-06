@@ -220,3 +220,16 @@ describe('MarketService reputations', () => {
     await expect(MarketService.reputations([])).rejects.toThrow('boom');
   });
 });
+
+describe('MarketService providers filter', () => {
+  it("lists only the given Providers' Services, and none for an empty list", () => {
+    MarketService.create([alice], terms);
+    MarketService.create([bob], terms);
+    expect(MarketService.providers().sort()).toEqual([alice, bob]);
+    const all = parseSearch(new URLSearchParams());
+    if ('error' in all) throw new Error(all.error);
+    expect(MarketService.list(all.search, false, [bob]).map((s) => s.provider)).toEqual([bob]);
+    expect(MarketService.list(all.search, false, [])).toEqual([]);
+    expect(MarketService.list(all.search, false)).toHaveLength(2);
+  });
+});

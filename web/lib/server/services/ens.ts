@@ -100,29 +100,59 @@ const RATE_LIMITED = /rate limit|exceeds defined limit|status: 429/i;
 const NONCE_RACE = /nonce too low|replacement transaction underpriced/i;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+export interface Fees {
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}
+
 /**
- * Sign one transaction and send it until the node takes it. A rate limit
- * resends the same bytes (viem never retries a send); a nonce race with
- * another user of the key signs it again with a fresh nonce.
+ * Fee caps that keep a transaction includable while the base fee moves: twice
+ * the latest base fee plus the tip. A replacement beats the fees of the
+ * transaction it replaces by 25%, above the nodes' 10% minimum.
  */
-async function send(to: Hex, data: Hex): Promise<Hex> {
+export function feeCaps(baseFee: bigint, tip: bigint, replacing?: Fees): Fees {
+  const maxPriorityFeePerGas = tip > 0n ? tip : 1n;
+  const fees = { maxPriorityFeePerGas, maxFeePerGas: 2n * baseFee + maxPriorityFeePerGas };
+  if (!replacing) return fees;
+  const bump = (v: bigint) => (v * 125n) / 100n + 1n;
+  const most = (a: bigint, b: bigint) => (a > b ? a : b);
+  return {
+    maxPriorityFeePerGas: most(fees.maxPriorityFeePerGas, bump(replacing.maxPriorityFeePerGas)),
+    maxFeePerGas: most(fees.maxFeePerGas, bump(replacing.maxFeePerGas)),
+  };
+}
+
+async function quoteFees(replacing?: Fees): Promise<Fees> {
+  const [block, tip] = await Promise.all([ens().pub.getBlock(), ens().pub.estimateMaxPriorityFeePerGas()]);
+  return feeCaps(block.baseFeePerGas ?? 0n, tip, replacing);
+}
+
+/**
+ * Sign one transaction at `fees` and send it until the node takes it. A rate
+ * limit resends the same bytes (viem never retries a send); a nonce race with
+ * another user of the key signs it again with a fresh nonce, unless the nonce
+ * is fixed, which makes the send a replacement of one already sent.
+ */
+async function send(to: Hex, data: Hex, fees: Fees, fixedNonce?: number): Promise<{ hash: Hex; nonce: number }> {
   const { wallet } = ens();
   for (let signed = 0; ; signed++) {
-    const serializedTransaction = await wallet.signTransaction(await wallet.prepareTransactionRequest({ to, data }));
+    const request = await wallet.prepareTransactionRequest({ to, data, ...fees, nonce: fixedNonce });
+    const serializedTransaction = await wallet.signTransaction(request);
+    const nonce = request.nonce as number;
     for (let sent = 0; ; sent++) {
       try {
-        return await wallet.sendRawTransaction({ serializedTransaction });
+        return { hash: await wallet.sendRawTransaction({ serializedTransaction }), nonce };
       } catch (err) {
         const message = (err as Error).message;
-        if (/already known/i.test(message)) return keccak256(serializedTransaction);
+        if (/already known/i.test(message)) return { hash: keccak256(serializedTransaction), nonce };
         if (RATE_LIMITED.test(message) && sent < 8) {
           await sleep(1000 * (sent + 1));
           continue;
         }
-        if (NONCE_RACE.test(message)) {
+        if (NONCE_RACE.test(message) && fixedNonce === undefined) {
           // The nonce may be gone because this very transaction landed.
           const hash = keccak256(serializedTransaction);
-          if (await ens().pub.getTransactionReceipt({ hash }).catch(() => null)) return hash;
+          if (await ens().pub.getTransactionReceipt({ hash }).catch(() => null)) return { hash, nonce };
           if (signed < 4) break;
         }
         throw err;
@@ -132,14 +162,55 @@ async function send(to: Hex, data: Hex): Promise<Hex> {
   }
 }
 
+const CONFIRM_MS = 60_000;
+const MAX_REPLACEMENTS = 4;
+
+/** The receipt of the first of `hashes` that landed, if any. */
+async function landed(hashes: Hex[]) {
+  for (const hash of hashes) {
+    const r = await ens().pub.getTransactionReceipt({ hash }).catch(() => null);
+    if (r) return r;
+  }
+  return null;
+}
+
 let writes: Promise<unknown> = Promise.resolve();
-/** One operator write at a time, so nonces never race inside this server. */
+/**
+ * One operator write at a time, so nonces never race inside this server. A
+ * transaction that does not confirm within a minute (the base fee rose past
+ * its cap) is replaced at the same nonce with higher fees.
+ */
 function write(to: Hex, data: Hex): Promise<Hex> {
   const next = writes.catch(() => {}).then(async () => {
-    const hash = await send(to, data);
-    const r = await ens().pub.waitForTransactionReceipt({ hash });
-    if (r.status === 'reverted') throw new Error(`ENS write reverted: ${hash}`);
-    return hash;
+    const hashes: Hex[] = [];
+    let fees = await quoteFees();
+    let nonce: number | undefined;
+    for (let i = 0; ; i++) {
+      try {
+        const sent = await send(to, data, fees, nonce);
+        nonce = sent.nonce;
+        hashes.push(sent.hash);
+      } catch (err) {
+        // Fine for a replacement the node refuses as underpriced or whose nonce is gone because an earlier send landed.
+        if (nonce === undefined || !NONCE_RACE.test((err as Error).message)) throw err;
+      }
+      let r = await landed(hashes);
+      if (!r) {
+        r = await ens()
+          .pub.waitForTransactionReceipt({ hash: hashes[hashes.length - 1], timeout: CONFIRM_MS })
+          .catch((e: Error) => {
+            if (e.name === 'WaitForTransactionReceiptTimeoutError') return null;
+            throw e;
+          });
+        r ??= await landed(hashes);
+      }
+      if (r) {
+        if (r.status === 'reverted') throw new Error(`ENS write reverted: ${r.transactionHash}`);
+        return r.transactionHash;
+      }
+      if (i >= MAX_REPLACEMENTS) throw new Error(`ENS write did not confirm after ${hashes.length} sends: ${hashes.join(', ')}`);
+      fees = await quoteFees(fees);
+    }
   });
   writes = next;
   return next;
@@ -149,11 +220,11 @@ function write(to: Hex, data: Hex): Promise<Hex> {
  * What registering a label for `owner` takes, given the registry's state.
  * A name already held by `owner` is a registration whose records did not
  * land: it resumes with the records alone. A reserved name has no holder to
- * match, so it never resumes.
+ * match, so it is never resumed or taken over.
  */
-export function registerPlan(owner: Hex | null, taken: boolean, holder: Hex | null): 'register' | 'records' | 'taken' {
+export function registerPlan(owner: Hex, taken: boolean, holder: Hex | null): 'register' | 'records' | 'taken' {
   if (!taken) return 'register';
-  return owner && holder && isAddressEqual(owner, holder) ? 'records' : 'taken';
+  return holder && isAddressEqual(owner, holder) ? 'records' : 'taken';
 }
 
 /** The label of a name directly under the parent, or null. */
@@ -180,13 +251,12 @@ export const EnsService = {
   },
 
   /**
-   * Register `<label>.<parent>` and write its records. With an owner, the name
-   * is an ERC-1155 token held by that address and its `addr` record points at
-   * it, and a call for a name the owner already holds writes only the records.
-   * Without one, the name is reserved: no holder and no `addr` record. The
-   * records write is retried within the call, since only an owned name resumes.
+   * Register `<label>.<parent>` and write its records. The name is an ERC-1155
+   * token held by `owner`, its `addr` record points at `owner`, and it never
+   * expires. A call for a name `owner` already holds writes only the records.
+   * The records write is retried within the call.
    */
-  async register(label: string, owner: Hex | null, texts: Record<string, string>): Promise<string> {
+  async register(label: string, owner: Hex, texts: Record<string, string>): Promise<string> {
     if (!validLabel(label)) throw new Error('Names are 3–32 characters: a-z, 0-9 and inner hyphens.');
     const e = ensEnv();
     const name = subname(label, e.parent);
@@ -199,7 +269,7 @@ export const EnsService = {
         encodeFunctionData({
           abi: registryAbi,
           functionName: 'register',
-          args: [label, owner ?? zeroAddress, zeroAddress, e.resolver, owner ? OWNER_ROLES : 0n, NEVER_EXPIRES],
+          args: [label, owner, zeroAddress, e.resolver, OWNER_ROLES, NEVER_EXPIRES],
         }),
       );
     }
