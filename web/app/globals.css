@@ -929,8 +929,9 @@ table.log td:last-child {
     'pay fleet'
     'hire hire'
     'shield .'
+    'jobs jobs'
     'provider provider';
-  grid-template-rows: auto auto 1fr auto auto auto;
+  grid-template-rows: auto auto 1fr auto auto auto auto;
   gap: 20px;
   align-items: start;
 }
@@ -957,6 +958,10 @@ table.log td:last-child {
 
 .shield {
   grid-area: shield;
+}
+
+.jobs {
+  grid-area: jobs;
 }
 
 .provider {
@@ -1062,6 +1067,7 @@ table.log td:last-child {
       'pay'
       'hire'
       'shield'
+      'jobs'
       'provider';
   }
 }

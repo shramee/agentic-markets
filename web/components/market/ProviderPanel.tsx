@@ -29,7 +29,7 @@ export function ProviderPanel() {
     <section className="panel provider" aria-label="Provider">
       <div className="panel-head">
         <h2>
-          <span className="panel-index">07</span>Provider
+          <span className="panel-index">08</span>Provider
         </h2>
       </div>
       <div className="panel-body">
