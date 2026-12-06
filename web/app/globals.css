@@ -911,8 +911,9 @@ table.log td:last-child {
     'mcp fleet'
     'pay fleet'
     'hire hire'
+    'shield .'
     'provider provider';
-  grid-template-rows: auto auto 1fr auto auto;
+  grid-template-rows: auto auto 1fr auto auto auto;
   gap: 20px;
   align-items: start;
 }
@@ -935,6 +936,10 @@ table.log td:last-child {
 
 .hire {
   grid-area: hire;
+}
+
+.shield {
+  grid-area: shield;
 }
 
 .provider {
@@ -1039,6 +1044,7 @@ table.log td:last-child {
       'fleet'
       'pay'
       'hire'
+      'shield'
       'provider';
   }
 }
