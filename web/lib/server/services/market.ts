@@ -102,11 +102,20 @@ export const MarketService = {
     return view(row(id)!);
   },
 
-  /** Services matching the search; paused ones only when `includePaused`. */
-  list(search: ServiceSearch, includePaused = false): ServiceView[] {
+  /** Every Member name with a Service. */
+  providers(): string[] {
+    return (db().prepare('SELECT DISTINCT provider FROM services').all() as { provider: string }[]).map((r) => r.provider);
+  },
+
+  /** Services matching the search; paused ones only when `includePaused`, and only those of `onlyProviders` when given. */
+  list(search: ServiceSearch, includePaused = false, onlyProviders?: string[]): ServiceView[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (!includePaused) where.push('paused = 0');
+    if (onlyProviders) {
+      where.push(`provider IN (${onlyProviders.map(() => '?').join(', ') || 'NULL'})`);
+      args.push(...onlyProviders);
+    }
     if (search.provider) {
       where.push('provider = ?');
       args.push(search.provider);

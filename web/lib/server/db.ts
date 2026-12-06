@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { env } from './env';
 
-export type TxType = 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw';
+export type TxType = 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw' | 'hire';
 
 export interface AgentRow {
   id: string;
@@ -44,6 +44,16 @@ export interface TxLogRow {
   to_target: string;
   amount: number;
   tx_hash: string;
+  created_at: string;
+}
+
+export interface MemberNameRow {
+  /** The human's Member name, lowercase. */
+  name: string;
+  /** The console owner who claimed it. One name per owner. */
+  owner_hash: string;
+  /** The Member key address the name resolves to, checksummed. */
+  member_address: string;
   created_at: string;
 }
 
@@ -213,6 +223,12 @@ CREATE TABLE IF NOT EXISTS job_documents (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS job_documents_job ON job_documents(job_id, created_at);
+CREATE TABLE IF NOT EXISTS member_names (
+  name TEXT PRIMARY KEY,
+  owner_hash TEXT NOT NULL UNIQUE,
+  member_address TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS market_jobs (
   id INTEGER PRIMARY KEY,
   status TEXT NOT NULL,
