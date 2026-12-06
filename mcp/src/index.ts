@@ -63,7 +63,7 @@ server.registerTool(
   {
     title: 'Agent wallet',
     description:
-      "This agent's name, device and path, wallet address, token and gas balances, and how much it may still spend today. The first call creates the agent for this device and path; its owner funds it from the dashboard.",
+      "This agent wallet's name, device and path, address, token and gas balances, and how much it may still spend today. The first call creates the agent wallet for this device and path; its owner funds it from the dashboard.",
     inputSchema: {},
     annotations: { readOnlyHint: true },
   },
@@ -75,7 +75,7 @@ server.registerTool(
   {
     title: 'Fetch a paid (x402) resource',
     description:
-      'Request a URL. If it answers HTTP 402 Payment Required, pay its x402 price from this agent (within its caps) and retry. Returns the response and the payment transaction.',
+      'Request a URL. If it answers HTTP 402 Payment Required, pay its x402 price from this agent wallet (within its caps) and retry. Returns the response and the payment transaction.',
     inputSchema: {
       url: z.string().describe('Absolute URL, or a path on the funded-agents app such as /api/x402/demo/weather'),
       method: z.string().optional().describe('HTTP method, default GET'),
@@ -91,7 +91,7 @@ server.registerTool(
   'send_usdc',
   {
     title: `Send ${info?.token ?? 'USDC'}`,
-    description: `Transfer ${info?.token ?? 'USDC'} from this agent to an address, within its per-transaction and daily caps.`,
+    description: `Transfer ${info?.token ?? 'USDC'} from this agent wallet to an address, within its per-transaction and daily caps.`,
     inputSchema: { toAddress: z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe('Recipient address'), amountUsdc: amount },
   },
   ({ toAddress, amountUsdc }) => run(() => call('POST', '/api/mcp/sign-and-send', { type: 'transfer', to: toAddress, amountUsdc })),
