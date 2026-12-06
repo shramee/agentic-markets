@@ -50,7 +50,7 @@ export function AgentFleet() {
     if (consoleKey) void load();
   }, [consoleKey, load]);
 
-  // Agents spend on their own (MCP), so keep balances fresh while idle.
+  // Agent wallets spend on their own (MCP), so keep balances fresh while idle.
   useEffect(() => {
     if (task) return;
     const t = setInterval(() => void load(), 15_000);
@@ -60,23 +60,23 @@ export function AgentFleet() {
   return (
     <section className="panel fleet">
       <div className="panel-head">
-        <h2>Agent fleet</h2>
+        <h2>Agent wallets</h2>
         <div className="row" style={{ gap: 8 }}>
           <button className="iconbtn" onClick={() => void load()}>
             refresh
           </button>
           <button className="btn sm coral" onClick={() => setSpawning(true)} disabled={!!task}>
-            + Spawn anonymous agent
+            + Create agent wallet
           </button>
         </div>
       </div>
       <div className="panel-body">
         {loadError && <div className="notice error">{loadError}</div>}
         {agents === null ? (
-          <div className="empty">Loading agents…</div>
+          <div className="empty">Loading agent wallets…</div>
         ) : agents.length === 0 ? (
           <div className="empty">
-            No agents yet. Spawn one: it gets a fresh wallet, a <code>.eth</code> name and one API key for MCP.
+            No agent wallets yet. Create one: it gets a fresh wallet, a <code>.eth</code> name and MCP access.
           </div>
         ) : (
           <div className="agents">
@@ -120,7 +120,7 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
 
   const spawn = async () => {
     const stages = ['Creating the agent wallet', ...(funding ? ['Quoting the relay', ...JOIN, ...SPEND, 'Logging the funding'] : [])];
-    await runTask(`Spawning ${form.name}`, stages, async (step) => {
+    await runTask(`Creating ${form.name}`, stages, async (step) => {
       const c = await api<Agent>('/api/agents', {
         method: 'POST',
         body: JSON.stringify({ name: form.name, device: form.device, path: form.path, maxPerTx: form.maxPerTx, dailyLimit: form.dailyLimit }),
@@ -136,10 +136,10 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Spawn anonymous agent">
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Create agent wallet">
       <div className="modal">
         <div className="panel-head">
-          <h2>{created ? 'Agent ready' : 'Spawn anonymous agent'}</h2>
+          <h2>{created ? 'Agent wallet ready' : 'Create agent wallet'}</h2>
           {!task && (
             <button className="iconbtn" onClick={onClose}>
               close
@@ -168,8 +168,8 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 </label>
               </div>
               <p className="faint" style={{ margin: '8px 0 0', fontSize: 12 }}>
-                The MCP server sends its device name and path with every call; matching ones run as this agent. Unbound agents
-                are created automatically the first time a new device and path connect.
+                The MCP server sends its device name and path with every call; matching ones run as this agent wallet. Unbound agent
+                wallets are created automatically the first time a new device and path connect.
               </p>
             </details>
             <div className="grid-2">
@@ -204,15 +204,15 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
                 </div>
               </label>
             </div>
-            {funding && <RelayFee {...fee} recipientLabel="the agent" />}
+            {funding && <RelayFee {...fee} recipientLabel="the agent wallet" />}
             <p className="faint" style={{ margin: 0, fontSize: 13 }}>
               The server makes a fresh wallet. Your browser then proves one withdrawal from the treasury into it, and a relayer
-              submits it, so the agent has no on-chain link to you. The same withdrawal pays the relayer and buys the agent its
+              submits it, so the agent wallet has no on-chain link to you. The same withdrawal pays the relayer and buys it its
               gas on Uniswap.
             </p>
             {problem && form.name && <div className="notice">{problem}</div>}
             <button className="btn coral block" disabled={!!task || !form.name || !!problem} onClick={spawn}>
-              Spawn and fund {fund > 0n ? `${fromUnits(fund, t.decimals)} ${t.symbol}` : ''}
+              Create and fund {fund > 0n ? `${fromUnits(fund, t.decimals)} ${t.symbol}` : ''}
             </button>
           </div>
         ) : (
@@ -233,8 +233,8 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
             </div>
             <p className="muted" style={{ margin: 0 }}>
               {created.device
-                ? `The MCP server on ${created.device} at ${created.path} runs as this agent.`
-                : 'Bind it to a device and path from its card, or let MCP create agents per device and path on its own.'}{' '}
+                ? `The MCP server on ${created.device} at ${created.path} runs as this agent wallet.`
+                : 'Bind it to a device and path from its card, or let MCP create agent wallets per device and path on its own.'}{' '}
               MCP needs an API key from <strong>MCP access</strong>.
             </p>
             <button className="btn block" disabled={!!task} onClick={onClose}>
@@ -445,7 +445,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
               </div>
             </label>
           </div>
-          {topUpWanted && <RelayFee {...fee} recipientLabel="the agent" />}
+          {topUpWanted && <RelayFee {...fee} recipientLabel="the agent wallet" />}
           {topUpUnits + topUpMaxIn > shielded && <span className="faint" style={{ fontSize: 13 }}>That and the relay fee are more than your shielded balance.</span>}
           <div className="row">
             <button className="btn sm" disabled={!!task || !topUpWanted || !fee.quote || topUpUnits + topUpMaxIn > shielded} onClick={fund}>
@@ -488,7 +488,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
             </button>
           </div>
           <span className="faint" style={{ fontSize: 12 }}>
-            A transfer from the agent&apos;s own wallet, signed by its key. Caps limit the agent, not you.
+            A transfer from the agent wallet, signed by its key. Caps limit the agent wallet, not you.
           </span>
         </div>
       )}

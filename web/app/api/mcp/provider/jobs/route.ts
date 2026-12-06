@@ -9,7 +9,7 @@ import { JOB_STATUSES, intParam, type JobStatus } from '@/lib/shared/market-jobs
  */
 export const GET = handle(async (req: Request) => {
   const agent = await agentAuth(req);
-  if (!agent.ens_subname) throw new HttpError(403, 'This agent has no Member name, so it takes no Jobs.');
+  if (!agent.ens_subname) throw new HttpError(403, 'This agent wallet has no Member name, so it takes no Jobs.');
   const q = new URL(req.url).searchParams;
   const statuses: JobStatus[] = [];
   for (const s of (q.get('status') ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {

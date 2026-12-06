@@ -19,7 +19,7 @@ const STEPS: Step[] = [
     sub: 'Your EOA',
     chain: 'Hedera · 296',
     detail:
-      'Your everyday wallet. It signs once to derive your MIST identity and pays into the treasury. It never touches an agent.',
+      'Your everyday wallet. It signs once to derive your MIST identity and pays into the treasury. It never touches an agent wallet.',
   },
   {
     id: 'treasury',
@@ -38,11 +38,11 @@ const STEPS: Step[] = [
     chain: 'Web Worker · WebGPU',
     zk: true,
     detail:
-      'One zero-knowledge proof withdraws from the treasury to a fresh agent wallet, and a relayer submits it. Nothing on chain ties the agent to your deposit or your address.',
+      'One zero-knowledge proof withdraws from the treasury to a fresh agent wallet, and a relayer submits it. Nothing on chain ties the agent wallet to your deposit or your address.',
   },
   {
     id: 'agent',
-    title: 'Agent EOA',
+    title: 'Agent wallet',
     sub: '<name>.eth subname',
     chain: '296 · ENS on Sepolia',
     detail:
@@ -55,7 +55,7 @@ const STEPS: Step[] = [
     hop: 'Hop 3 · Spend',
     chain: 'Your agent runtime',
     detail:
-      'Claude, OpenCode or any MCP client gets four tools behind one API key. The server checks per-transaction and daily caps before the agent key signs.',
+      'Claude, OpenCode or any MCP client gets four tools behind one API key. The server checks per-transaction and daily caps before the agent wallet key signs.',
   },
   {
     id: 'out',
@@ -63,7 +63,7 @@ const STEPS: Step[] = [
     sub: '+ private .eth pay',
     chain: 'Hedera · 296',
     detail:
-      'Paid APIs answer HTTP 402. The agent pays with a plain USDC transfer and retries. To pay a .eth name, it routes the payment through MIST so the chain shows no recipient.',
+      'Paid APIs answer HTTP 402. The agent wallet pays with a plain USDC transfer and retries. To pay a .eth name, it routes the payment through MIST so the chain shows no recipient.',
   },
 ];
 
@@ -145,7 +145,7 @@ export function Architecture() {
         </text>
         <line x1={3 * (W + GAP) + 1} y1={200} x2={STEPS.length * (W + GAP) - GAP + 1} y2={200} stroke="rgba(233,237,247,0.22)" />
         <text x={3 * (W + GAP) + 1} y={216} className="arch-chain" fill="#66718d">
-          Public: an agent with no visible owner
+          Public: an agent wallet with no visible owner
         </text>
       </svg>
 
@@ -160,8 +160,8 @@ export function Architecture() {
             <span className="dot" /> Why ZK runs only at the boundary
           </span>
           <p>
-            The proof runs when money crosses the boundary: funding an agent, or sweeping its private inbox. After that, each x402 call is a plain USDC transfer
-            from the agent&apos;s own wallet. There is no proof per request, so each call costs a fraction of a cent on Hedera.
+            The proof runs when money crosses the boundary: funding an agent wallet, or sweeping its private inbox. After that, each x402 call is a plain USDC transfer
+            from the agent wallet itself. There is no proof per request, so each call costs a fraction of a cent on Hedera.
           </p>
         </div>
       </div>

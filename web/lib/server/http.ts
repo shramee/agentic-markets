@@ -98,6 +98,6 @@ export function consoleOwner(req: Request): string {
 
 export function ownedAgent(req: Request, id: string): AgentRow {
   const agent = AgentService.get(id);
-  if (!agent || agent.owner_hash !== consoleOwner(req)) throw new HttpError(404, 'No such agent.');
+  if (!agent || agent.owner_hash !== consoleOwner(req)) throw new HttpError(404, 'No such agent wallet.');
   return agent;
 }

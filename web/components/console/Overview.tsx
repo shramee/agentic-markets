@@ -130,7 +130,7 @@ export function Overview() {
     if (m.toDeliver) needs.push({ key: `deliver-${m.name}`, section: 'activity', text: `${plural(m.toDeliver, 'Job', 'Jobs')} to deliver as ${m.name}` });
   }
   const lowOnGas = agents.data ? lowGas(agents.data, config.agentGas) : 0;
-  if (lowOnGas) needs.push({ key: 'gas', section: 'wallets', text: `${plural(lowOnGas, 'Agent', 'Agents')} low on ${config.nativeSymbol} gas` });
+  if (lowOnGas) needs.push({ key: 'gas', section: 'wallets', text: `${plural(lowOnGas, 'agent wallet', 'agent wallets')} low on ${config.nativeSymbol} gas` });
 
   return (
     <div className="console-section">
@@ -194,7 +194,7 @@ export function Overview() {
             {!provider.data ? (
               <Empty>Loading your Member names…</Empty>
             ) : provider.data.length === 0 ? (
-              <Empty>Not a Provider yet: claim a Member name or spawn an Agent, then list Services →</Empty>
+              <Empty>Not a Provider yet: claim a Member name or create an agent wallet, then list Services →</Empty>
             ) : (
               provider.data.map((m) => (
                 <div key={m.name} className="stack-sm overview-member" aria-label={`Provider ${m.name}`}>
@@ -222,13 +222,13 @@ export function Overview() {
         <Card section="wallets" title="Agent wallets">
           <Problem error={agents.error} />
           {!totals || !agents.data ? (
-            <Empty>Loading Agents…</Empty>
+            <Empty>Loading agent wallets…</Empty>
           ) : totals.count === 0 ? (
-            <Empty>No Agents yet. Spawn one →</Empty>
+            <Empty>No agent wallets yet. Create one →</Empty>
           ) : (
             <>
               <div className="overview-numbers">
-                <Figure label="Agents" value={totals.count} testId="overview-agents" />
+                <Figure label="Agent wallets" value={totals.count} testId="overview-agents" />
                 <Figure label={`${t.symbol} held`} value={t.format(totals.usdc)} testId="overview-agents-usdc" />
                 <Figure label={`${config.nativeSymbol} held`} value={nativeText(totals.native)} testId="overview-agents-native" />
                 <Figure label="Spent today" value={t.format(totals.spentToday)} unit={`of ${t.format(totals.dailyLimit)}`} testId="overview-agents-spent" />

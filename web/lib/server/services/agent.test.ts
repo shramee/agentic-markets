@@ -89,6 +89,6 @@ describe('AgentService.create with ENS on', () => {
   it('refuses a second agent with a finished name', async () => {
     ens.register.mockResolvedValue('resume-bot.agent.mistcash.eth');
     await AgentService.create(input);
-    await expect(AgentService.create(input)).rejects.toThrow('You already have an agent named resume-bot.');
+    await expect(AgentService.create(input)).rejects.toThrow('You already have an agent wallet named resume-bot.');
   });
 });

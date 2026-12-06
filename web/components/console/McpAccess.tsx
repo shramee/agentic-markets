@@ -63,8 +63,8 @@ export function McpAccess() {
       </div>
       <div className="panel-body">
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>
-          One key for all your agents. Each MCP host sends its device name and agent path, and runs as the agent bound to them.
-          A new device or folder gets its own agent automatically.
+          One key for all your agent wallets. Each MCP host sends its device name and agent path, and runs as the agent wallet bound to them.
+          A new device or folder gets its own agent wallet automatically.
         </p>
 
         {fresh ? (
