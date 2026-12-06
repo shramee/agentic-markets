@@ -1,6 +1,7 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { WagmiProvider, useAccount, useConnect, useConnectors, useDisconnect, useSwitchChain, type State } from 'wagmi';
 import { Brand } from '@/components/Brand';
@@ -12,8 +13,11 @@ import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
 import type { PublicConfig } from '@/lib/shared/config';
 import { AgentFleet } from './AgentFleet';
+import { ConsoleNav } from './ConsoleNav';
 import { McpAccess } from './McpAccess';
+import { Overview } from './Overview';
 import { PayEns } from './PayEns';
+import { currentSection, type SectionId } from './sections';
 import { TaskBar } from './TaskBar';
 import { TreasuryPanel } from './TreasuryPanel';
 import { short } from './format';
@@ -107,6 +111,23 @@ function ChainGuard() {
 function Shell() {
   const { address, unlocked, unlock, task, error, setError, config } = useMist();
   const { status } = useAccount();
+  const section = currentSection(config, useSearchParams());
+  // Only the chosen section's panels render. The shell around them stays mounted, so an unlocked Treasury and a running task carry over.
+  const panels: Record<SectionId, React.ReactNode> = {
+    overview: <Overview />,
+    treasury: <TreasuryPanel />,
+    agents: <AgentFleet />,
+    hire: <HireService />,
+    jobs: (
+      <>
+        <CustomerJobs />
+        <ShieldRefunds />
+      </>
+    ),
+    provide: <ProviderPanel />,
+    pay: <PayEns />,
+    mcp: <McpAccess />,
+  };
   return (
     <>
       <header className="topbar">
@@ -155,15 +176,9 @@ function Shell() {
             }
           />
         ) : (
-          <div className="console-grid">
-            <TreasuryPanel />
-            <AgentFleet />
-            <McpAccess />
-            {config.ensParent && <PayEns />}
-            {config.market && <HireService />}
-            {config.market && <ProviderPanel />}
-            {config.market && <ShieldRefunds />}
-            {config.market && <CustomerJobs />}
+          <div className="console-body">
+            <ConsoleNav current={section} />
+            <div className="console-section">{panels[section]}</div>
           </div>
         )}
       </main>

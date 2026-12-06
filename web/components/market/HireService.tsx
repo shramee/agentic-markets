@@ -43,7 +43,7 @@ export function HireService() {
   }, [wanted, api]);
   const close = () => {
     setHiring(null);
-    if (wanted) window.history.replaceState(window.history.state, '', '/app');
+    if (wanted) window.history.replaceState(window.history.state, '', '/app?section=hire');
   };
 
   useEffect(() => {

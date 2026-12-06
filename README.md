@@ -53,6 +53,8 @@ scripts/dev.sh up                         # anvil :8545, deploys, writes web/.en
 (cd mcp && npm install && npm run build)  # the MCP server the console's config points at
 ```
 
+The console groups its panels into sections: Overview (what needs you and a card per section), Treasury, Agents, Hire, Jobs, Provide, Pay and MCP. Pick one with `/app?section=<name>`; `/app?hire=<Service id>` opens Hire.
+
 In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 
 1. **Get 100 test USDC** and **Shield into MIST**. **Withdraw privately** sends shielded funds to any address.
