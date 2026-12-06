@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { customerTools, schemas } from './market.js';
+import { customerTools, providerSchemas, providerTools, schemas } from './market.js';
 
 const parse = (tool: keyof typeof schemas, input: unknown) => z.object(schemas[tool]).safeParse(input);
 const call = () => vi.fn(async () => ({ ok: true })) as never;
@@ -81,5 +81,44 @@ describe('review_job', () => {
     expect(parse('review_job', { jobId: '1', score: 5, note: 'a'.repeat(281) }).success).toBe(false);
     expect(parse('review_job', { jobId: '1', score: 5, note: 'é'.repeat(140) }).success).toBe(true);
     expect(parse('review_job', { jobId: '1', score: 5, note: 'é'.repeat(141) }).success).toBe(false);
+  });
+});
+
+describe('Provider tools', () => {
+  const parseProvider = (tool: keyof typeof providerSchemas, input: unknown) => z.object(providerSchemas[tool]).safeParse(input);
+  const calls = (c: unknown) => (c as ReturnType<typeof vi.fn>).mock.calls;
+
+  it('list_jobs filters by status and Job', async () => {
+    const c = call();
+    await providerTools.list_jobs(c, {});
+    await providerTools.list_jobs(c, { status: ['Funded', 'Accepted'] });
+    await providerTools.list_jobs(c, { jobId: '7' });
+    expect(calls(c)).toEqual([
+      ['GET', '/api/mcp/provider/jobs'],
+      ['GET', '/api/mcp/provider/jobs?status=Funded%2CAccepted'],
+      ['GET', '/api/mcp/provider/jobs?job=7'],
+    ]);
+  });
+
+  it("accept_job and decline_job post to the Job's route", async () => {
+    const c = call();
+    await providerTools.accept_job(c, { jobId: '5' });
+    await providerTools.decline_job(c, { jobId: '6' });
+    expect(calls(c)).toEqual([
+      ['POST', '/api/mcp/provider/jobs/5/accept', {}],
+      ['POST', '/api/mcp/provider/jobs/6/decline', {}],
+    ]);
+  });
+
+  it('submit_delivery sends the work to the deliver route', async () => {
+    const c = call();
+    await providerTools.submit_delivery(c, { jobId: '9', delivery: 'Bonjour le monde' });
+    expect(c).toHaveBeenCalledWith('POST', '/api/mcp/provider/jobs/9/deliver', { delivery: 'Bonjour le monde' });
+  });
+
+  it('rejects a bad Job number, an empty delivery and an unknown status', () => {
+    for (const jobId of ['0', '-1', '1.5', 'abc', '1; x']) expect(parseProvider('accept_job', { jobId }).success).toBe(false);
+    expect(parseProvider('submit_delivery', { jobId: '1', delivery: '' }).success).toBe(false);
+    expect(parseProvider('list_jobs', { status: ['Bogus'] }).success).toBe(false);
   });
 });

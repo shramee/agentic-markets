@@ -9,9 +9,7 @@ import type { ServiceView } from './market';
 import {
   checkReveal,
   openDocument,
-  sealDocument,
-  storeMessage,
-  storeRequest,
+  sealAndStoreDocument,
   type DocumentKind,
   type JobDocumentView,
   type StoreDocumentRequest,
@@ -142,10 +140,17 @@ async function sealToBothParties(signer: ProviderSigner, store: DocumentStore, j
   if (!brief || !isAddressEqual(brief.customer, job.customer) || !isAddressEqual(brief.provider, job.provider)) {
     throw new ProviderError(409, `Job #${job.id}'s brief is not stored for this Customer and Provider, so there is no Customer inbox to seal to.`);
   }
-  const inboxes = { customer: brief.inboxes.customer, provider: bytesToHex(signer.inbox.publicKey) };
-  const sealed = await sealDocument({ kind, jobId: BigInt(job.id), customer: getAddress(job.customer), provider: getAddress(job.provider), body, inboxes });
-  await store.store(storeRequest(sealed, inboxes, await signer.signMessage(storeMessage(sealed.hash))));
-  return sealed.hash;
+  const sealed = await sealAndStoreDocument({
+    kind,
+    jobId: BigInt(job.id),
+    customer: getAddress(job.customer),
+    provider: getAddress(job.provider),
+    body,
+    inboxes: { customer: brief.inboxes.customer, provider: bytesToHex(signer.inbox.publicKey) },
+    signMessage: signer.signMessage,
+    store: (request) => store.store(request),
+  })
+  return sealed.hash;;
 }
 
 /** A Job as its Provider sees it. */
@@ -187,11 +192,12 @@ export interface ProviderCall {
  * none of the Provider's Services, it is refused unless `acceptTerms` says the
  * Provider takes them as they are.
  */
-export async function acceptJob(c: ProviderCall & { terms: TermsCheck; acceptTerms?: boolean }): Promise<{ txHash: Hex }> {
+export async function acceptJob(c: ProviderCall & { terms: TermsCheck; acceptTerms?: boolean; /** Whether the caller can take the terms as they are. Default true. */ canAcceptTerms?: boolean }): Promise<{ txHash: Hex }> {
   requireProvider(c.signer, c.job);
   requireAction(c.job, 'accept', c.at);
   if (!c.terms.ok && !c.acceptTerms) {
-    throw new ProviderError(409, `Job #${c.job.id} carries terms none of your Services list: ${c.terms.problems.join(' | ')}. Decline it, or accept with acceptTerms to take them as they are.`);
+    const hint = c.canAcceptTerms === false ? 'Decline it.' : 'Decline it, or accept with acceptTerms to take them as they are.';
+    throw new ProviderError(409, `Job #${c.job.id} carries terms none of your Services list: ${c.terms.problems.join(' | ')}. ${hint}`);
   }
   return { txHash: await c.signer.writeEscrow('accept', [BigInt(c.job.id)]) };
 }

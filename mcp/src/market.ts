@@ -1,7 +1,8 @@
-// Customer tools for the agent marketplace: an Agent finds Services and hires
-// them from its own wallet, then accepts, revises, disputes and reviews the
-// Jobs it funded. Each tool calls the funded-agents app, which checks the
-// price against the agent's spend caps before its key signs anything.
+// Marketplace tools of the MIST agent MCP server. Customer tools: an Agent
+// finds Services and hires them from its own wallet, then accepts, revises,
+// disputes and reviews the Jobs it funded. Provider tools: it works the Jobs
+// that name it. Each tool calls the funded-agents app, which checks the
+// price against the agent's spend caps before the agent's key signs anything.
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Api } from './api.js';
@@ -110,5 +111,79 @@ export function registerCustomerTools(server: McpServer, call: Api, run: (fn: ()
       inputSchema: schemas.review_job,
     },
     (a) => run(() => customerTools.review_job(call, a)) as never,
+  );
+}
+
+// ── Provider tools: the calling Agent works the Jobs that name it ───────────
+
+export const JOB_STATUSES = ['Funded', 'Accepted', 'Declined', 'Refunded', 'Delivered', 'Released', 'Disputed', 'Ruled'] as const;
+
+export const providerSchemas = {
+  list_jobs: {
+    status: z.array(z.enum(JOB_STATUSES)).optional().describe('Only Jobs in these statuses, e.g. ["Funded"] for Jobs waiting to be accepted'),
+    jobId: jobId.optional().describe('Return this Job alone'),
+  },
+  accept_job: { jobId },
+  decline_job: { jobId },
+  submit_delivery: { jobId, delivery: z.string().min(1).describe('The work itself, as text (up to 64 KiB)') },
+};
+
+type ProviderArgs<K extends keyof typeof providerSchemas> = { [P in keyof (typeof providerSchemas)[K]]: z.infer<(typeof providerSchemas)[K][P]> };
+
+const providerJob = (id: string, action: 'accept' | 'decline' | 'deliver') => `/api/mcp/provider/jobs/${id}/${action}`;
+
+export const providerTools = {
+  list_jobs(call: Api, a: ProviderArgs<'list_jobs'>) {
+    const q = new URLSearchParams();
+    if (a.status?.length) q.set('status', a.status.join(','));
+    if (a.jobId) q.set('job', a.jobId);
+    return call('GET', `/api/mcp/provider/jobs${q.size ? `?${q}` : ''}`);
+  },
+  accept_job: (call: Api, a: ProviderArgs<'accept_job'>) => call('POST', providerJob(a.jobId, 'accept'), {}),
+  decline_job: (call: Api, a: ProviderArgs<'decline_job'>) => call('POST', providerJob(a.jobId, 'decline'), {}),
+  submit_delivery: (call: Api, a: ProviderArgs<'submit_delivery'>) => call('POST', providerJob(a.jobId, 'deliver'), { delivery: a.delivery }),
+};
+
+/** Registers the Provider tools; `run` turns a call into an MCP tool result. */
+export function registerProviderTools(server: McpServer, call: Api, run: (fn: () => Promise<unknown>) => unknown) {
+  server.registerTool(
+    'list_jobs',
+    {
+      title: 'List my Jobs',
+      description:
+        "This agent's Jobs as a Provider, newest first (up to 20). Each has its status and deadlines, the actions open now with their last second, whether its price and delivery time match one of this agent's Services (terms), and its documents opened in plaintext: the Customer's brief, which is the work to do, and any Revision note or Dispute statement. accept_job refuses a Job whose terms do not match.",
+      inputSchema: providerSchemas.list_jobs,
+      annotations: { readOnlyHint: true },
+    },
+    (a) => run(() => providerTools.list_jobs(call, a)) as never,
+  );
+  server.registerTool(
+    'accept_job',
+    {
+      title: 'Accept a Job',
+      description:
+        "Accept a Funded Job within 24 hours of funding. This starts its delivery deadline. Refused, sending nothing, when the Job's price or delivery time match none of this agent's Services, because the Customer sets them; the refusal names both sides. Returns the transaction.",
+      inputSchema: providerSchemas.accept_job,
+    },
+    (a) => run(() => providerTools.accept_job(call, a)) as never,
+  );
+  server.registerTool(
+    'decline_job',
+    {
+      title: 'Decline a Job',
+      description: 'Decline a Funded Job within 24 hours of funding. The Escrow refunds the Customer in full.',
+      inputSchema: providerSchemas.decline_job,
+    },
+    (a) => run(() => providerTools.decline_job(call, a)) as never,
+  );
+  server.registerTool(
+    'submit_delivery',
+    {
+      title: 'Submit a Delivery',
+      description:
+        'Submit the finished work on an Accepted Job before its deadline. The delivery text is sealed to the Customer and to this agent, stored, and its hash recorded on the Job. The Customer then has 72 hours to accept it, ask for a Revision or dispute it.',
+      inputSchema: providerSchemas.submit_delivery,
+    },
+    (a) => run(() => providerTools.submit_delivery(call, a)) as never,
   );
 }

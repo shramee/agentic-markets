@@ -4,10 +4,9 @@
 // themselves are `lib/shared/market-provider`, which a human Provider's
 // browser runs with a Member key.
 import 'server-only';
-import { encodeFunctionData } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { escrowAbi } from '../../shared/market-escrow';
-import type { JobView } from '../../shared/market-jobs';
+import type { JobStatus, JobView } from '../../shared/market-jobs';
+import { namehash } from '../../shared/names';
 import {
   ProviderError,
   acceptJob,
@@ -22,14 +21,14 @@ import {
   type TermsCheck,
 } from '../../shared/market-provider';
 import { inboxKeys } from '../../shared/receive';
-import { mistChain, sendFrom, tokenInfo } from '../chain';
+import { mistChain, tokenInfo } from '../chain';
 import type { AgentRow } from '../db';
 import { marketEnv } from '../env';
 import { agentKey } from '../mist';
 import { MarketDocuments } from './market-documents';
 import { MarketIndexer } from './market-indexer';
 import { MarketService } from './market';
-import { withGas } from './payments';
+import { escrowWrite } from './market-escrow';
 import { fromUnits } from '../../shared/config';
 
 /** The Agent as a Provider: its EOA signs, its key seeds the inbox. Escrow writes spend no tokens, only gas, so no spending cap applies. */
@@ -40,12 +39,7 @@ export function agentSigner(agent: Pick<AgentRow, 'encrypted_private_key'>): Pro
     address: account.address,
     inbox: inboxKeys(key),
     signMessage: (message) => account.signMessage({ message }),
-    writeEscrow: async (functionName, args) => {
-      const { receipt } = await withGas(() =>
-        sendFrom(account, { to: marketEnv().escrow, data: encodeFunctionData({ abi: escrowAbi, functionName, args: args as never }) }),
-      );
-      return receipt.transactionHash;
-    },
+    writeEscrow: (functionName, args) => escrowWrite(account, functionName, args as never),
   };
 }
 
@@ -82,7 +76,7 @@ export const ProviderService = {
   job: jobOf,
 
   /** The Job as its Provider sees it: terms check, open actions and the documents opened with the Agent's inbox. */
-  async view(agent: Provider, job: JobView): Promise<ProviderJob> {
+  async view(agent: Provider, job: JobView, at?: number): Promise<ProviderJob> {
     const { decimals, symbol } = await tokenInfo();
     return viewJob({
       signer: agentSigner(agent),
@@ -90,13 +84,29 @@ export const ProviderService = {
       job,
       services: servicesOf(agent),
       format: (u) => `${fromUnits(u, decimals)} ${symbol}`,
-      at: await chainNow(),
+      at: at ?? (await chainNow()),
     });
   },
 
-  async accept(agent: Provider, job: JobView, acceptTerms: boolean) {
+  /** The Agent's Jobs as a Provider, newest first, each as `view` shows it. `jobId` returns that Job alone. */
+  async list(agent: Provider, opts: { statuses?: JobStatus[]; jobId?: string; limit?: number } = {}): Promise<ProviderJob[]> {
+    let jobs: JobView[];
+    if (opts.jobId) {
+      const one = await jobOf(opts.jobId);
+      if (one.provider.toLowerCase() !== agent.address.toLowerCase()) throw new ProviderError(404, `${agent.ens_subname} has no Job #${opts.jobId}.`);
+      jobs = [one];
+    } else {
+      await MarketIndexer.fresh(0);
+      jobs = MarketIndexer.jobs({ provider: namehash(agent.ens_subname), statuses: opts.statuses ?? [], limit: opts.limit ?? 20, offset: 0 });
+    }
+    const at = await chainNow();
+    return Promise.all(jobs.map((job) => ProviderService.view(agent, job, at)));
+  },
+
+  /** `canAcceptTerms` is false for callers that cannot take terms as they are, which changes only the refusal's hint. */
+  async accept(agent: Provider, job: JobView, acceptTerms: boolean, canAcceptTerms = true) {
     const terms = await termsOf(agent, job);
-    return acceptJob({ signer: agentSigner(agent), store: documents, job, terms, acceptTerms, at: await chainNow() });
+    return acceptJob({ signer: agentSigner(agent), store: documents, job, terms, acceptTerms, canAcceptTerms, at: await chainNow() });
   },
 
   decline: async (agent: AgentRow, job: JobView) => declineJob({ signer: agentSigner(agent), store: documents, job, at: await chainNow() }),

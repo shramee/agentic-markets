@@ -41,3 +41,13 @@ export async function providerJob(req: Request, id: string) {
   const job = await ProviderService.job(id);
   return { job, agent: await callerProvider(req, job.provider) };
 }
+
+/**
+ * A Job and the calling Agent, for the MCP routes. Only an Agent with a Member
+ * name calls them; the Job's own checks refuse an Agent that is not its Provider.
+ */
+export async function agentProviderJob(req: Request, id: string) {
+  const agent = await agentAuth(req);
+  if (!agent.ens_subname) throw new HttpError(403, 'This agent has no Member name, so it takes no Jobs.');
+  return { agent: agent as NamedAgent, job: await ProviderService.job(id) };
+}

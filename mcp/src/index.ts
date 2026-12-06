@@ -14,7 +14,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { ApiError, api } from './api.js';
 import { hostIdentity, identityHeaders, type HostIdentity } from './identity.js';
-import { registerCustomerTools } from './market.js';
+import { registerCustomerTools, registerProviderTools } from './market.js';
 import { payX402 } from './x402.js';
 
 const url = process.env.MIST_AGENT_API_URL;
@@ -112,6 +112,9 @@ if (info?.ens !== false) {
     },
     ({ ensName, amountUsdc }) => run(() => call('POST', '/api/mcp/pay-ens', { ensName, amountUsdc })),
   );
+
+  // Working Jobs needs the agent's Member name, which is its ENS name.
+  registerProviderTools(server, call, run);
 }
 
 await server.connect(new StdioServerTransport());

@@ -204,3 +204,23 @@ export const storeRequest = (sealed: SealedDocument, inboxes: Record<Party, Hex>
   envelopes: sealed.envelopes,
   signature,
 });
+
+/**
+ * Seals `body` to both inboxes, has the author's acting key sign the store
+ * message, and stores the document. Returns the sealed document: its `hash`
+ * goes on chain only after this resolves.
+ */
+export async function sealAndStoreDocument(c: {
+  kind: DocumentKind;
+  jobId: bigint;
+  customer: Address;
+  provider: Address;
+  body: string;
+  inboxes: Record<Party, Hex>;
+  signMessage: (message: string) => Promise<Hex>;
+  store: (request: StoreDocumentRequest) => Promise<unknown>;
+}): Promise<SealedDocument> {
+  const sealed = await sealDocument(c);
+  await c.store(storeRequest(sealed, c.inboxes, await c.signMessage(storeMessage(sealed.hash))));
+  return sealed;
+}

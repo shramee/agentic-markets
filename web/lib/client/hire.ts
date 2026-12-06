@@ -10,7 +10,7 @@ import { chainOf, type PublicConfig } from '@/lib/shared/config';
 import { FUNDED_NONCE, fundingNeeded } from '@/lib/shared/customer-key';
 import { sendAfterPrevious } from './chain';
 import { escrowAbi, fundedJob, jobTerms, registryAbi, type FundedJob } from '@/lib/shared/market-escrow';
-import { sealDocument, storeMessage, storeRequest, type Party } from '@/lib/shared/market-documents';
+import { sealAndStoreDocument, type Party, type StoreDocumentRequest } from '@/lib/shared/market-documents';
 import type { ServiceView } from '@/lib/shared/market';
 import { namehash } from '@/lib/shared/names';
 import { inboxKeys, type MistReceive } from '@/lib/shared/receive';
@@ -99,7 +99,7 @@ export async function hire(opts: {
   /** The relay terms for the withdrawal to the key; null when the key already holds the price and gas. */
   quote: RelayQuote | null;
   /** Stores a sealed document through `POST /api/market/documents`. */
-  store: (request: ReturnType<typeof storeRequest>) => Promise<unknown>;
+  store: (request: StoreDocumentRequest) => Promise<unknown>;
   step: (stage: string) => void;
 }): Promise<Hired> {
   const { config, pub, treasury, service, key, provider, quote, step } = opts;
@@ -110,8 +110,16 @@ export async function hire(opts: {
 
   step(HIRE_STAGES.seal);
   const inboxes: Record<Party, Hex> = { customer: bytesToHex(inboxKeys(key.privateKey).publicKey), provider: provider.inbox };
-  const sealed = await sealDocument({ kind: 'brief', jobId: 0n, customer, provider: provider.address, body: opts.brief, inboxes });
-  await opts.store(storeRequest(sealed, inboxes, await key.account.signMessage({ message: storeMessage(sealed.hash) })));
+  const sealed = await sealAndStoreDocument({
+    kind: 'brief',
+    jobId: 0n,
+    customer,
+    provider: provider.address,
+    body: opts.brief,
+    inboxes,
+    signMessage: (message) => key.account.signMessage({ message }),
+    store: opts.store,
+  });
 
   const need = fundingNeeded(service.price, key, config.customerGas);
   let withdrawTx: Hex | null = null;

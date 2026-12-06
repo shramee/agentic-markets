@@ -8,7 +8,7 @@ import { bytesToHex, encodeFunctionData, erc20Abi, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { providerParty } from '@/lib/client/hire';
 import { escrowAbi, fundedJob, jobTerms } from '@/lib/shared/market-escrow';
-import { sealDocument, storeMessage, storeRequest, type DocumentKind, type Party } from '@/lib/shared/market-documents';
+import { sealAndStoreDocument, type DocumentKind } from '@/lib/shared/market-documents';
 import type { JobView } from '@/lib/shared/market-jobs';
 import { inboxKeys } from '@/lib/shared/receive';
 import { balances, formatToken, mistChain, sendFrom } from '../chain';
@@ -20,11 +20,13 @@ import { EnsService } from './ens';
 import { MarketDocuments } from './market-documents';
 import { MarketIndexer } from './market-indexer';
 import { MarketError, MarketService } from './market';
+import { escrowWrite } from './market-escrow';
 import { enforce, withGas } from './payments';
 
 export const MAX_NOTE_BYTES = 280;
 export const MAX_SCORE = 5;
 
+const agentAccount = (agent: AgentRow) => privateKeyToAccount(agentKey(agent));
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 /** The Job as the Escrow's events built it, which only its Customer may act on. */
@@ -61,13 +63,6 @@ const text = (label: string, v: unknown): string => {
   return v;
 };
 
-/** One Escrow write signed by the agent, which names an empty gas tank as the reason it fails. */
-async function escrowWrite(agent: AgentRow, data: Hex): Promise<Hex> {
-  const account = privateKeyToAccount(agentKey(agent));
-  const sent = await withGas(() => sendFrom(account, { to: marketEnv().escrow, data }));
-  return sent.receipt.transactionHash;
-}
-
 /** The Provider's bound acting address and `mist.receive` inbox, as a refusal when either is missing. */
 const providerOf = (name: string) =>
   providerParty(marketEnv(), mistChain().publicClient, name, (n) => EnsService.resolve(n).then((r) => ({ mistReceive: r?.mistReceive ?? null }))).catch((e: Error) => {
@@ -81,10 +76,16 @@ const providerOf = (name: string) =>
 async function sealAndStore(agent: AgentRow, kind: DocumentKind, jobId: bigint, party: { address: Hex; inbox: Hex }, body: string): Promise<Hex> {
   const pk = agentKey(agent);
   const account = privateKeyToAccount(pk);
-  const inboxes: Record<Party, Hex> = { customer: bytesToHex(inboxKeys(pk).publicKey), provider: party.inbox };
-  const sealed = await sealDocument({ kind, jobId, customer: account.address, provider: party.address, body, inboxes });
-  const request = storeRequest(sealed, inboxes, await account.signMessage({ message: storeMessage(sealed.hash) }));
-  await MarketDocuments.store({ ...request });
+  const sealed = await sealAndStoreDocument({
+    kind,
+    jobId,
+    customer: account.address,
+    provider: party.address,
+    body,
+    inboxes: { customer: bytesToHex(inboxKeys(pk).publicKey), provider: party.inbox },
+    signMessage: (message) => account.signMessage({ message }),
+    store: (request) => MarketDocuments.store({ ...request }),
+  });
   return sealed.hash;
 }
 
@@ -157,7 +158,7 @@ export const MarketCustomer = {
   async acceptDelivery(agent: AgentRow, jobId: unknown) {
     const job = await ownJob(agent, jobId);
     inspectable(job);
-    const txHash = await escrowWrite(agent, encodeFunctionData({ abi: escrowAbi, functionName: 'acceptDelivery', args: [BigInt(job.id)] }));
+    const txHash = await escrowWrite(agentAccount(agent), 'acceptDelivery', [BigInt(job.id)]);
     return { jobId: job.id, txHash };
   },
 
@@ -168,7 +169,7 @@ export const MarketCustomer = {
     inspectable(job);
     if (job.revised) throw new MarketError(409, `Job #${job.id} has used its one Revision.`);
     const revisionHash = await sealOnJob(agent, job, 'revision', body);
-    const txHash = await escrowWrite(agent, encodeFunctionData({ abi: escrowAbi, functionName: 'requestRevision', args: [BigInt(job.id), revisionHash] }));
+    const txHash = await escrowWrite(agentAccount(agent), 'requestRevision', [BigInt(job.id), revisionHash]);
     return { jobId: job.id, revisionHash, txHash };
   },
 
@@ -178,7 +179,7 @@ export const MarketCustomer = {
     const job = await ownJob(agent, jobId);
     inspectable(job);
     const disputeHash = await sealOnJob(agent, job, 'dispute', body);
-    const txHash = await escrowWrite(agent, encodeFunctionData({ abi: escrowAbi, functionName: 'dispute', args: [BigInt(job.id), disputeHash] }));
+    const txHash = await escrowWrite(agentAccount(agent), 'dispute', [BigInt(job.id), disputeHash]);
     return { jobId: job.id, disputeHash, txHash };
   },
 
@@ -186,7 +187,7 @@ export const MarketCustomer = {
   async review(agent: AgentRow, jobId: unknown, score: unknown, note: unknown) {
     const job = await ownJob(agent, jobId);
     const r = reviewable(job, score, note);
-    const txHash = await escrowWrite(agent, encodeFunctionData({ abi: escrowAbi, functionName: 'review', args: [BigInt(job.id), r.score, r.note] }));
+    const txHash = await escrowWrite(agentAccount(agent), 'review', [BigInt(job.id), r.score, r.note]);
     return { jobId: job.id, score: r.score, note: r.note, txHash };
   },
 };

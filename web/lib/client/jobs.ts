@@ -10,7 +10,7 @@ import { chainOf, type PublicConfig } from '@/lib/shared/config';
 import { FUNDED_NONCE } from '@/lib/shared/customer-key';
 import { MAX_NOTE_BYTES, escrowAbi } from '@/lib/shared/market-escrow';
 import type { JobView } from '@/lib/shared/market-jobs';
-import { openDocument, sealDocument, storeMessage, storeRequest, type DocumentKind, type JobDocumentView, type Party } from '@/lib/shared/market-documents';
+import { openDocument, sealAndStoreDocument, type DocumentKind, type JobDocumentView, type Party, type StoreDocumentRequest } from '@/lib/shared/market-documents';
 import { inboxKeys, type MistReceive } from '@/lib/shared/receive';
 import { sendAfterPrevious } from './chain';
 
@@ -147,7 +147,7 @@ export interface ActionContext {
   config: PublicConfig;
   pub: PublicClient;
   /** Stores a sealed document through `POST /api/market/documents`. */
-  store: (request: ReturnType<typeof storeRequest>) => Promise<unknown>;
+  store: (request: StoreDocumentRequest) => Promise<unknown>;
   step: (stage: string) => void;
   /** The wallet a Customer key signs and sends with. */
   wallet?: (account: PrivateKeyAccount) => Pick<WalletClient, 'writeContract'>;
@@ -183,8 +183,16 @@ async function sealNote(ctx: ActionContext, c: CustomerJob, kind: 'revision' | '
   if (!providerInbox) throw new Error("The Provider's inbox key is not on file, so the note cannot be sealed to them.");
   ctx.step(ACTION_STAGES.seal);
   const inboxes: Record<Party, Hex> = { customer: bytesToHex(inboxKeys(c.key.privateKey).publicKey), provider: providerInbox };
-  const sealed = await sealDocument({ kind, jobId: c.id, customer: c.job.customer, provider: c.job.provider, body, inboxes });
-  await ctx.store(storeRequest(sealed, inboxes, await c.key.account.signMessage({ message: storeMessage(sealed.hash) })));
+  const sealed = await sealAndStoreDocument({
+    kind,
+    jobId: c.id,
+    customer: c.job.customer,
+    provider: c.job.provider,
+    body,
+    inboxes,
+    signMessage: (message) => c.key.account.signMessage({ message }),
+    store: ctx.store,
+  });
   return sealed.hash;
 }
 

@@ -29,7 +29,7 @@ import { ME, type MistTreasuryService } from '@/lib/client/treasury';
 import { txUrl, type PublicConfig } from '@/lib/shared/config';
 import { customerKey, fundingNeeded } from '@/lib/shared/customer-key';
 import { prepareRuling, verifyReveal, type DisputeCase } from '@/lib/shared/market-committee';
-import { openDocument, sealDocument, storeMessage, storeRequest, type DocumentKind, type DocumentOpening, type JobDocumentView } from '@/lib/shared/market-documents';
+import { openDocument, sealAndStoreDocument, type DocumentKind, type DocumentOpening, type JobDocumentView } from '@/lib/shared/market-documents';
 import { escrowAbi, registryAbi } from '@/lib/shared/market-escrow';
 import type { ServiceView } from '@/lib/shared/market';
 import type { JobStatus, JobView, ReputationView } from '@/lib/shared/market-jobs';
@@ -194,8 +194,16 @@ export async function runMarket(run: MarketRun): Promise<void> {
   /** Seals a document to both parties, stores it signed by its author, and returns its hash and opening. */
   async function seal(kind: DocumentKind, hired: Hired, author: Party, provider: Party, body: string) {
     const inboxes = { customer: hired.customer.inbox, provider: provider.inbox };
-    const sealed = await sealDocument({ kind, jobId: hired.id, customer: hired.parties.customer, provider: hired.parties.provider, body, inboxes });
-    await api('/api/market/documents', { body: storeRequest(sealed, inboxes, await author.account.signMessage({ message: storeMessage(sealed.hash) })) });
+    const sealed = await sealAndStoreDocument({
+      kind,
+      jobId: hired.id,
+      customer: hired.parties.customer,
+      provider: hired.parties.provider,
+      body,
+      inboxes,
+      signMessage: (message) => author.account.signMessage({ message }),
+      store: (request) => api('/api/market/documents', { body: request }),
+    });
     return { hash: sealed.hash, opening: sealed.opening };
   }
 
