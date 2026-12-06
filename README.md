@@ -29,7 +29,7 @@ scripts/hedera.sh up                      # deploys what is missing, seeds the p
 (cd web && npm install && npm run dev)    # http://localhost:3000
 ```
 
-`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. `scripts/hedera.sh add-liquidity HBAR` adds HBAR and the TestUSDC it takes to the pool at its current price: relay fees take HBAR out of the pool, so it needs topping up. `scripts/hedera.sh status` prints the deployment, the marketplace contracts' on-chain wiring and balances. `up` sets its keys in `web/.env.local` and keeps every other line.
+`scripts/hedera.sh up` deploys TestUSDC and lists it on the reserve, deploys Uniswap v4 (`PoolManager`, `Permit2`, `PositionManager`, `V4Quoter`, `StateView`), and opens a native HBAR / TestUSDC pool (0.3%, full range) seeded with `SEED_HBAR` HBAR at `HBAR_PRICE` USDC, then deploys `RelayRouter` on that pool. It keeps the addresses in `.dev/hedera.json` and the relayer's key in `.dev/hedera-relayer.key`, and tops the relayer up to `RELAYER_HBAR`. Relay fees buy HBAR out of the pool and push its HBAR price up; selling HBAR into the pool brings the price back down. `scripts/hedera.sh add-liquidity HBAR` adds HBAR and the TestUSDC it takes to the pool at its current price, so each relay moves the price less. `scripts/hedera.sh status` prints the deployment, the marketplace contracts' on-chain wiring and balances. `up` sets its keys in `web/.env.local` and keeps every other line.
 
 ### Marketplace contracts
 
@@ -67,9 +67,17 @@ In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 
 ```bash
 cd contracts && forge test                                # RelayRouter against a real v4 PoolManager, MemberRegistry, MarketEscrow
-cd web && npm run typecheck && npm test && npm run e2e   # e2e: MIST flows through the running app's relayer (APP_URL)
+cd web && npm run typecheck && npm test && npm run e2e   # e2e: MIST flows and the Job lifecycle through the running app (APP_URL)
 cd mcp && npm run typecheck && npm test
 ```
+
+`npm run e2e` (`web/scripts/e2e.ts`, Node 22.15+) runs against the deployment in `web/.env.local` and the running app at `APP_URL`. It quotes a relay before spending anything and stops when the relayer's fee costs more than `E2E_MAX_RELAY_FEE` USDC (default 25) at the pool's price. The reserve admin key pays the test accounts' starting gas. The MIST part joins, deposits, funds a fresh agent, pays another MIST owner privately and has them withdraw. That owner is the marketplace Provider, the same MIST identity on every run (`.dev/e2e-provider.json`), with the Member name `e2e-<address>.agent.mistcash.eth` and an `E2E research memo` Service; its withdrawal buys its Member key 2 HBAR of gas. Where the marketplace is deployed, `web/scripts/e2e-market.ts` then hires that Service from the payer's Treasury three times, each Job on its own one-time Customer key:
+
+1. **Release.** Accept, Delivery, Revision, second Delivery, accept with the 25% Platform Fee, Review.
+2. **Refund.** Decline, and the refund shielded back into the Treasury.
+3. **Dispute.** Accept, Delivery, Dispute statement, response, both parties' reveals checked as the Committee page checks them, a Ruling of 40% to the Customer signed by two of the three Committee keys, and the Customer's share shielded back.
+
+The Customer acts with the console's Jobs code (`web/lib/client/jobs.ts`), and the Provider signs its Job steps with its Member key. Each step is checked against its events and balances, and the Provider's Reputation on chain and through the API after each path. The Ruling runs `scripts/committee/committee.mjs`, so install its dependencies first (`npm ci` in `scripts/committee`). A run makes six relays: three for the MIST flows and one per hire.
 
 ## How it works
 

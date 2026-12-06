@@ -8,6 +8,7 @@ import { createWalletClient, erc20Abi, http, parseAbi, type Address, type Hex, t
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { CORE_ABI, type ChainAdapter } from '@mistcash/sdk';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
+import { sendAfterPrevious } from './chain';
 import { nextCustomerKey } from './hire';
 import type { MistTreasuryService } from './treasury';
 
@@ -55,7 +56,7 @@ export function keyChain(config: PublicConfig, pub: PublicClient, account: Priva
   return {
     readContract: (address, functionName, args) => pub.readContract({ address, abi: coreAbi, functionName: functionName as never, args: args as never }),
     sendTransaction: async ({ to, data, value }) => {
-      const hash = await wallet.sendTransaction({ to, data, value });
+      const hash = await sendAfterPrevious(() => wallet.sendTransaction({ to, data, value }));
       onSent?.(hash);
       const r = await pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
       return { hash, receipt: { transactionHash: hash, gasUsed: r.gasUsed, status: r.status, logs: r.logs } };

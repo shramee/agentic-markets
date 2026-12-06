@@ -39,6 +39,25 @@ export async function relay(tx: { to: Hex; data: Hex }): Promise<SentTx> {
   return { ...sent, receipt: { ...sent.receipt, gasUsed: sent.receipt.gasUsed === undefined ? undefined : BigInt(sent.receipt.gasUsed) } };
 }
 
+/**
+ * Sends a transaction that builds on the one before it (a fund or a deposit
+ * after its approve, a Provider's step after the Customer's). Hashio can answer the gas estimate from a node that has not yet
+ * seen the previous receipt's state, so the estimate reverts and nothing is
+ * sent: that is retried a few times, a few seconds apart. Any other error, or
+ * a revert that persists, is thrown.
+ */
+export async function sendAfterPrevious(send: () => Promise<Hex>, opts: { tries?: number; delayMs?: number } = {}): Promise<Hex> {
+  const { tries = 5, delayMs = 3_000 } = opts;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await send();
+    } catch (e) {
+      if (attempt >= tries || !/revert/i.test((e as Error).message ?? '')) throw e;
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+}
+
 /** Switch the connected wallet to `chainId`, adding the network if the wallet lacks it. */
 export async function ensureChain(wagmi: Config, chainId: number) {
   if (getAccount(wagmi).chainId === chainId) return;
