@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { WagmiProvider, useAccount, useConnect, useConnectors, useDisconnect, useSwitchChain, type State } from 'wagmi';
 import { Brand } from '@/components/Brand';
 import { HireService } from '@/components/market/HireService';
+import { ProviderPanel } from '@/components/market/ProviderPanel';
 import { ShieldRefunds } from '@/components/market/ShieldRefunds';
 import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
@@ -159,6 +160,7 @@ function Shell() {
             <McpAccess />
             {config.ensParent && <PayEns />}
             {config.market && <HireService />}
+            {config.market && <ProviderPanel />}
             {config.market && <ShieldRefunds />}
           </div>
         )}
