@@ -21,7 +21,7 @@ import {
   type TermsCheck,
 } from '../../shared/market-provider';
 import { inboxKeys } from '../../shared/receive';
-import { mistChain, tokenInfo } from '../chain';
+import { chainTime, mistChain, tokenInfo } from '../chain';
 import type { AgentRow } from '../db';
 import { marketEnv } from '../env';
 import { agentKey } from '../mist';
@@ -68,7 +68,7 @@ async function termsOf(agent: AgentRow & { ens_subname: string }, job: JobView):
 
 type Provider = AgentRow & { ens_subname: string };
 
-/** The latest block's time in unix seconds: the clock the Escrow's windows run on. */
+/** The latest block's time in unix seconds: the clock the Escrow's windows run on. Read fresh before a write that checks them. */
 const chainNow = async () => Number((await mistChain().publicClient.getBlock()).timestamp);
 
 export const ProviderService = {
@@ -84,7 +84,7 @@ export const ProviderService = {
       job,
       services: servicesOf(agent),
       format: (u) => `${fromUnits(u, decimals)} ${symbol}`,
-      at: at ?? (await chainNow()),
+      at: at ?? (await chainTime()),
     });
   },
 
@@ -99,7 +99,7 @@ export const ProviderService = {
       await MarketIndexer.fresh(0);
       jobs = MarketIndexer.jobs({ provider: namehash(agent.ens_subname), statuses: opts.statuses ?? [], limit: opts.limit ?? 20, offset: 0 });
     }
-    const at = await chainNow();
+    const at = await chainTime();
     return Promise.all(jobs.map((job) => ProviderService.view(agent, job, at)));
   },
 
