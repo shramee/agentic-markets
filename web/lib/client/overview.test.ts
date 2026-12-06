@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobView } from '@/lib/shared/market-jobs';
-import { agentTotals, customerSummary, lowGas, providerFigures, providerJobs, refundsHeld, singleFlight } from './overview';
+import { agentTotals, customerSummary, lowGas, providerFigures, providerJobs, recentPayments, refundsHeld, singleFlight } from './overview';
 
 const HASH = `0x${'11'.repeat(32)}` as const;
 const ADDR = `0x${'22'.repeat(20)}` as const;
@@ -122,6 +122,27 @@ describe('providerJobs', () => {
 describe('lowGas', () => {
   it('counts Agents under half the starting gas', () => {
     expect(lowGas([{ balanceNative: '0.4' }, { balanceNative: '1' }, { balanceNative: '0.5' }], '1')).toBe(1);
+  });
+});
+
+describe('recentPayments', () => {
+  const log = (id: number, created_at: string) => ({ id, created_at });
+  const wallets = [
+    { name: 'a', ensSubname: 'a.agent.mistcash.eth', logs: [log(3, '2026-01-03T00:00:00Z'), log(1, '2026-01-01T00:00:00Z')] },
+    { name: 'b', ensSubname: null, logs: [log(2, '2026-01-02T00:00:00Z')] },
+  ];
+
+  it('merges every wallet payment, newest first, under its Member name or name', () => {
+    expect(recentPayments(wallets).map((p) => [p.wallet, p.log.id])).toEqual([
+      ['a.agent.mistcash.eth', 3],
+      ['b', 2],
+      ['a.agent.mistcash.eth', 1],
+    ]);
+  });
+
+  it('keeps only the newest `limit`', () => {
+    expect(recentPayments(wallets, 2).map((p) => p.log.id)).toEqual([3, 2]);
+    expect(recentPayments([])).toEqual([]);
   });
 });
 

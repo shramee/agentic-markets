@@ -44,9 +44,7 @@ export function ShieldRefunds() {
   return (
     <section className="panel shield">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">06</span>Refunds
-        </h2>
+        <h2>Refunds to shield</h2>
         <button className="iconbtn" disabled={!!task} onClick={() => void scan()}>
           rescan
         </button>

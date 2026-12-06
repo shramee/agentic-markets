@@ -95,6 +95,14 @@ export function providerFigures(jobs: JobView[], now: number): ProviderFigures {
   return f;
 }
 
+/** The recent payments of every agent wallet, newest first: the activity `GET /api/agents` returns per wallet. */
+export function recentPayments<L extends { id: number; created_at: string }>(agents: { name: string; ensSubname: string | null; logs: L[] }[], limit = 20): { wallet: string; log: L }[] {
+  return agents
+    .flatMap((a) => a.logs.map((log) => ({ wallet: a.ensSubname ?? a.name, log })))
+    .sort((a, b) => b.log.created_at.localeCompare(a.log.created_at) || b.log.id - a.log.id)
+    .slice(0, limit);
+}
+
 /** Agents whose gas is under half of what a fresh Agent gets (the rule the Agents section's funding default uses). */
 export const lowGas = (agents: Pick<AgentFigures, 'balanceNative'>[], agentGas: string) => agents.filter((a) => Number(a.balanceNative) < Number(agentGas) / 2).length;
 

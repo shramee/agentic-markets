@@ -5,20 +5,12 @@ import { isAddress, type Hex } from 'viem';
 import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
+import { LogRow, type TxLog } from './AgentLog';
 import { AddressLink, TxLink } from './Links';
 import { useToken } from './format';
 import { RelayFee, useRelayQuote } from './RelayFee';
 
-interface TxLog {
-  id: number;
-  type: 'fund' | 'x402' | 'private_pay' | 'transfer' | 'withdraw' | 'hire';
-  to_target: string;
-  amount: number;
-  tx_hash: string;
-  created_at: string;
-}
-
-interface Agent {
+export interface Agent {
   id: string;
   name: string;
   ensSubname: string | null;
@@ -68,9 +60,7 @@ export function AgentFleet() {
   return (
     <section className="panel fleet">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">03</span>Agent fleet
-        </h2>
+        <h2>Agent fleet</h2>
         <div className="row" style={{ gap: 8 }}>
           <button className="iconbtn" onClick={() => void load()}>
             refresh
@@ -256,8 +246,6 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
-
-const TYPE_LABEL: Record<TxLog['type'], string> = { fund: 'Funded', x402: 'x402', private_pay: 'Private pay', transfer: 'Transfer', withdraw: 'Withdrawn', hire: 'Hired' };
 
 function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<void> }) {
   const t = useToken();
@@ -509,18 +497,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
         <table className="log">
           <tbody>
             {agent.logs.slice(0, 5).map((l) => (
-              <tr key={l.id}>
-                <td>
-                  <span className={`tag ${l.type === 'fund' ? 'ok' : l.type === 'private_pay' ? 'coral' : ''}`}>{TYPE_LABEL[l.type]}</span>
-                </td>
-                <td className="truncate" style={{ maxWidth: 160 }} title={l.to_target}>
-                  {l.to_target.startsWith('0x') ? `${l.to_target.slice(0, 8)}…` : l.to_target}
-                </td>
-                <td>{t.format(l.amount)}</td>
-                <td>
-                  <TxLink hash={l.tx_hash} />
-                </td>
-              </tr>
+              <LogRow key={l.id} log={l} />
             ))}
           </tbody>
         </table>

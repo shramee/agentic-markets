@@ -58,7 +58,7 @@ export function CustomerJobs() {
     }
   }, [config, publicClient, customerKey, keyStore, api]);
 
-  // Read on mount and whenever a console task ends: a hire adds a Job and an action changes one.
+  // Read on mount and whenever a dashboard task ends: a hire adds a Job and an action changes one.
   useEffect(() => {
     if (!task) void load();
   }, [task, load]);
@@ -76,11 +76,9 @@ export function CustomerJobs() {
 
   const opened = loaded?.jobs.find((j) => j.id === open) ?? null;
   return (
-    <section className="panel jobs" aria-label="Your Jobs">
+    <section className="panel jobs" aria-label="Jobs you hired">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">07</span>Your Jobs
-        </h2>
+        <h2>Jobs you hired</h2>
         <button className="btn ghost sm" disabled={!!task} onClick={() => void load()}>
           Refresh
         </button>
