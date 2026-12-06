@@ -9,9 +9,7 @@ import type { ServiceView } from './market';
 import {
   checkReveal,
   openDocument,
-  sealDocument,
-  storeMessage,
-  storeRequest,
+  sealAndStoreDocument,
   type DocumentKind,
   type JobDocumentView,
   type StoreDocumentRequest,
@@ -142,10 +140,16 @@ async function sealToBothParties(signer: ProviderSigner, store: DocumentStore, j
   if (!brief || !isAddressEqual(brief.customer, job.customer) || !isAddressEqual(brief.provider, job.provider)) {
     throw new ProviderError(409, `Job #${job.id}'s brief is not stored for this Customer and Provider, so there is no Customer inbox to seal to.`);
   }
-  const inboxes = { customer: brief.inboxes.customer, provider: bytesToHex(signer.inbox.publicKey) };
-  const sealed = await sealDocument({ kind, jobId: BigInt(job.id), customer: getAddress(job.customer), provider: getAddress(job.provider), body, inboxes });
-  await store.store(storeRequest(sealed, inboxes, await signer.signMessage(storeMessage(sealed.hash))));
-  return sealed.hash;
+  return sealAndStoreDocument({
+    kind,
+    jobId: BigInt(job.id),
+    customer: getAddress(job.customer),
+    provider: getAddress(job.provider),
+    body,
+    inboxes: { customer: brief.inboxes.customer, provider: bytesToHex(signer.inbox.publicKey) },
+    signMessage: signer.signMessage,
+    store: (request) => store.store(request),
+  });
 }
 
 /** A Job as its Provider sees it. */
