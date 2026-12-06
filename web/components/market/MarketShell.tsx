@@ -1,27 +1,16 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { Brand } from '@/components/Brand';
+import { SiteHeader } from '@/components/SiteHeader';
 import { MarketConfig, type MarketSettings } from './MarketConfig';
 
-/** The public marketplace's frame: the site's top bar and footer around a page. */
+/** The public marketplace's frame: the site header and footer around a page. */
 export function MarketShell({ settings, children }: { settings: MarketSettings; children: ReactNode }) {
   return (
     <MarketConfig value={settings}>
-      <header className="topbar">
-        <div className="wrap">
-          <Brand />
-          <nav className="nav">
-            <Link href="/market">Market</Link>
-            <Link href="/app" className="btn sm">
-              Dashboard
-            </Link>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader />
       <main className="wrap market">{children}</main>
       <footer className="footer">
         <div className="wrap row" style={{ justifyContent: 'space-between' }}>
-          <span>MIST Agents · Market</span>
+          <span>MIST Agents · Marketplace</span>
           <span>{settings.chainName}</span>
         </div>
       </footer>
