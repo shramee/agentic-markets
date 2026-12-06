@@ -80,7 +80,7 @@ export function TreasuryPanel() {
           >
             Shield into MIST
           </button>
-          {units > publicUsdc && <span className="faint" style={{ fontSize: 13 }}>That is more than your wallet holds. Use the faucet first.</span>}
+          {units <= 0n ? <span className="why">Needs an amount</span> : units > publicUsdc && <span className="why">Wallet holds {t.format(publicUsdc)} {t.symbol}</span>}
         </div>
 
         <Withdraw />
@@ -105,9 +105,9 @@ function Withdraw() {
   const maxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
   const problem =
     to && !isAddress(to)
-      ? 'Enter a 0x address.'
+      ? 'Needs a 0x address'
       : units + maxIn > shielded
-        ? `That and the relay fee are more than your shielded balance.`
+        ? `Needs ${t.format(units + maxIn)} ${t.symbol} shielded with the relay fee`
         : null;
 
   return (
@@ -130,7 +130,6 @@ function Withdraw() {
         </span>
       </div>
       {isAddress(to) && units > 0n && <RelayFee {...fee} recipientLabel="the recipient" />}
-      {problem && <span className="faint" style={{ fontSize: 13 }}>{problem}</span>}
       <button
         className="btn ghost"
         disabled={!!task || !isAddress(to) || units <= 0n || !!problem || !fee.quote}
@@ -145,6 +144,7 @@ function Withdraw() {
       >
         Withdraw {units > 0n ? `${t.format(units)} ${t.symbol}` : ''}
       </button>
+      {(problem || !to || units <= 0n) && <span className="why">{problem ?? (!to ? 'Needs a recipient' : 'Needs an amount')}</span>}
       {done && (
         <div className="notice ok">
           Sent {t.format(done.amount)} {t.symbol} to <AddressLink address={done.to} />. <TxLink hash={done.hash} />

@@ -63,14 +63,17 @@ export function ServicePage({ id }: { id: string }) {
                   </div>
                 )}
               </div>
-              {s.paused ? (
-                <div className="notice">This Service is paused. Its Provider is not taking new Jobs.</div>
-              ) : market ? (
+              {s.paused || !market ? (
+                <div className="blocked">
+                  <button className="btn coral block" disabled>
+                    Hire for {price(s.price)}
+                  </button>
+                  <span className="why">{s.paused ? 'Paused: its Provider takes no new Jobs' : 'The marketplace is not deployed on this chain'}</span>
+                </div>
+              ) : (
                 <Link className="btn coral block" href={hirePath(s.id)}>
                   Hire for {price(s.price)}
                 </Link>
-              ) : (
-                <div className="notice">The marketplace is not deployed on this chain.</div>
               )}
             </div>
           </section>

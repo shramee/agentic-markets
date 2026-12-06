@@ -1,7 +1,8 @@
 'use client';
 // A Provider's Services: list, create, edit and pause them, and see the
 // Reputation each Member name has earned.
-import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 import { useToken } from '@/components/console/format';
 import { getJson } from '@/lib/client/market';
 import { useMist } from '@/lib/client/MistProvider';
@@ -31,7 +32,15 @@ const blank = (provider: string): Form => ({ provider, title: '', description: '
 export function ProviderServices({ mine, reload, version }: { mine: MineResponse; reload: () => Promise<void>; version: number }) {
   const t = useToken();
   const { api, runTask, task, setError } = useMist();
-  const [form, setForm] = useState<(Form & { id?: string }) | null>(null);
+  // `?new=1` opens the New Service form on arrival.
+  const wantsNew = useSearchParams().get('new') === '1';
+  const [form, setForm] = useState<(Form & { id?: string }) | null>(wantsNew && mine.members.length ? blank(mine.members[0]) : null);
+  // The form opens below every Member name's Services: bring it into view.
+  const formBox = useRef<HTMLDivElement>(null);
+  const opened = !!form;
+  useEffect(() => {
+    if (opened) formBox.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [opened]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const price = form ? t.parse(form.price) : null;
@@ -90,10 +99,10 @@ export function ProviderServices({ mine, reload, version }: { mine: MineResponse
       </div>
       {notice && <div className="notice">{notice}</div>}
       {mine.members.map((m) => (
-        <MemberBlock key={m} name={m} version={version} bound={mine.bound[m]} services={mine.services.filter((s) => s.provider === m)} onBind={() => bind(m)} onEdit={(s) => setForm({ ...s, price: fromUnits(s.price, t.decimals), deliveryHours: String(s.deliveryHours) })} onPause={pause} busy={!!task} />
+        <MemberBlock key={m} name={m} version={version} bound={mine.bound[m]} services={mine.services.filter((s) => s.provider === m)} onBind={() => bind(m)} onNew={() => (setError(null), setForm(blank(m)))} onEdit={(s) => setForm({ ...s, price: fromUnits(s.price, t.decimals), deliveryHours: String(s.deliveryHours) })} onPause={pause} busy={!!task} />
       ))}
       {form && (
-        <div className="fee" aria-label={form.id ? 'Edit Service' : 'New Service'}>
+        <div className="fee" aria-label={form.id ? 'Edit Service' : 'New Service'} ref={formBox}>
           <div className="stack-sm" style={{ padding: 12 }}>
             {!form.id && mine.members.length > 1 && (
               <label className="field">
@@ -140,14 +149,14 @@ export function ProviderServices({ mine, reload, version }: { mine: MineResponse
                 </button>
               ))}
             </div>
-            {problem && (form.title || form.price) && <div className="notice">{problem}</div>}
-            <div className="row">
+            <div className="blocked">
               <button className="btn sm coral" disabled={!!task || !!problem} onClick={save}>
                 {form.id ? 'Save Service' : 'List Service'}
               </button>
               <button className="btn sm ghost" onClick={() => setForm(null)}>
                 Cancel
               </button>
+              {problem && <span className="why">{problem}</span>}
             </div>
           </div>
         </div>
@@ -162,6 +171,7 @@ function MemberBlock({
   bound,
   services,
   onBind,
+  onNew,
   onEdit,
   onPause,
   busy,
@@ -171,6 +181,7 @@ function MemberBlock({
   bound: boolean;
   services: ServiceView[];
   onBind: () => void;
+  onNew: () => void;
   onEdit: (s: ServiceView) => void;
   onPause: (s: ServiceView) => void;
   busy: boolean;
@@ -194,7 +205,12 @@ function MemberBlock({
         )}
       </header>
       {services.length === 0 ? (
-        <div className="empty">No Services yet.</div>
+        <div className="empty">
+          No Services yet.
+          <button className="btn sm coral" disabled={busy} onClick={onNew}>
+            List a Service
+          </button>
+        </div>
       ) : (
         <table className="log">
           <tbody>

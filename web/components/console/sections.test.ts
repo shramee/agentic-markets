@@ -19,6 +19,7 @@ describe('dashboard sections', () => {
   it('opens the section named in ?section=', () => {
     for (const s of SECTIONS) expect(at(market, `section=${s.id}`)).toBe(s.id);
     expect(sectionHref('offer')).toBe('/app?section=offer');
+    expect(sectionHref('activity', { job: '21' })).toBe('/app?section=activity&job=21');
   });
 
   it('opens Hire for ?hire= and Overview by default', () => {

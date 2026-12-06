@@ -53,7 +53,7 @@ scripts/dev.sh up                         # anvil :8545, deploys, writes web/.en
 (cd mcp && npm install && npm run build)  # the MCP server the dashboard's config points at
 ```
 
-The dashboard groups its panels into sections: Overview (the Treasury, what needs your attention and a card per section), Hire, Activity (the Jobs you hired, the Jobs your Member names and agent wallets work on, and your agent wallets' payments), Offer services, Agent wallets and MCP. Pick one with `/app?section=<overview|hire|activity|offer|wallets|mcp>`; `/app?hire=<Service id>` opens Hire.
+The dashboard groups its panels into sections: Overview (the Treasury, what needs your attention and a card per section), Hire, Activity (the Jobs you hired, the Jobs your Member names and agent wallets work on, and your agent wallets' payments), Offer services, Agent wallets and MCP. Pick one with `/app?section=<overview|hire|activity|offer|wallets|mcp>`; `/app?hire=<Service id>` opens Hire. Other links open a flow on arrival: `/app?section=activity&job=<Job id>` a Customer Job, `&pjob=<Job id>` a Provider Job, `&focus=refunds` the Refunds panel, `/app?section=wallets&create=1` Create agent wallet, `&topup=<agent wallet id>` its top-up, `/app?section=offer&claim=1` Claim a Member name and `&new=1` a new Service.
 
 In the dashboard, click **Dev wallet (anvil #2)**, sign to unlock, then:
 

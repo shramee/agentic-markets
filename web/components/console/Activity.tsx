@@ -2,12 +2,15 @@
 // The Activity section: one feed of the Jobs the owner hired, the Jobs their
 // Member names and agent wallets work on as Provider, and what their agent
 // wallets paid.
+import Link from 'next/link';
 import { CustomerJobs } from '@/components/market/CustomerJobs';
 import { ProviderInbox } from '@/components/market/ProviderPanel';
 import { ShieldRefunds } from '@/components/market/ShieldRefunds';
 import { useMist } from '@/lib/client/MistProvider';
 import { recentPayments } from '@/lib/client/overview';
+import { CreateAgentWallet } from './AgentFleet';
 import { LogRow } from './AgentLog';
+import { sectionHref } from './sections';
 import { useAgents } from './useAgents';
 
 export function Activity() {
@@ -43,7 +46,16 @@ function WalletPayments() {
         {agents === null ? (
           <div className="empty">Loading payments…</div>
         ) : payments.length === 0 ? (
-          <div className="empty">Your agent wallets have made no payments yet.</div>
+          <div className="empty">
+            No agent wallet payments yet.
+            {agents.length === 0 ? (
+              <CreateAgentWallet className="btn coral" label="Create agent wallet" onClose={() => void load()} />
+            ) : (
+              <Link className="btn coral" href={sectionHref('wallets')}>
+                Open Agent wallets
+              </Link>
+            )}
+          </div>
         ) : (
           <table className="log" data-testid="wallet-payments">
             <tbody>

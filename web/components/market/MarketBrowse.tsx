@@ -95,7 +95,21 @@ export function MarketBrowse({ initial }: { initial: BrowseQuery }) {
       {error && <div className="notice error">{error}</div>}
       {data && !(catchingUp && sort === 'reputation') ? (
         data.services.length === 0 ? (
-          <div className="empty">{loading ? 'Searching…' : 'No Services match.'}</div>
+          <div className="empty">
+            {loading ? 'Searching…' : 'No Services match.'}
+            {!loading && (q || tag) && (
+              <button
+                className="btn coral"
+                onClick={() => {
+                  setQ('');
+                  setTag(null);
+                  setLimit(PAGE);
+                }}
+              >
+                Clear search
+              </button>
+            )}
+          </div>
         ) : (
           <>
             <ServiceList services={data.services} reputations={data.reputations} />

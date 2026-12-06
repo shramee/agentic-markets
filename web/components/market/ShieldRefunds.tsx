@@ -2,6 +2,7 @@
 // Refunds and split Rulings pay a Job's one-time Customer key. This panel finds
 // the TestUSDC left on spent keys and shields it back into the Treasury, each
 // key depositing into MIST and paying its own gas.
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AddressLink, TxLink } from '@/components/console/Links';
 import { native, useToken } from '@/components/console/format';
@@ -32,6 +33,13 @@ export function ShieldRefunds() {
     void scan().finally(() => (running.current = false));
   }, [task, scan]);
 
+  // `?focus=refunds` brings this panel into view on arrival.
+  const panel = useRef<HTMLElement>(null);
+  const focused = useSearchParams().get('focus') === 'refunds';
+  useEffect(() => {
+    if (focused && held) panel.current?.scrollIntoView({ block: 'start' });
+  }, [focused, held === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const total = (held ?? []).reduce((sum, k) => sum + k.usdc, 0n);
 
   const go = async () => {
@@ -42,7 +50,7 @@ export function ShieldRefunds() {
   };
 
   return (
-    <section className="panel shield">
+    <section className="panel shield" ref={panel}>
       <div className="panel-head">
         <h2>Refunds to shield</h2>
         <button className="iconbtn" disabled={!!task} onClick={() => void scan()}>
@@ -54,7 +62,14 @@ export function ShieldRefunds() {
         {held === null ? (
           <div className="empty">Reading your Customer keys…</div>
         ) : held.length === 0 ? (
-          <div className="empty">No {t.symbol} is waiting on your Customer keys.</div>
+          <div className="empty">
+            <div className="blocked">
+              <button className="btn coral" disabled>
+                Shield into the Treasury
+              </button>
+              <span className="why">No {t.symbol} on your Customer keys</span>
+            </div>
+          </div>
         ) : (
           <>
             <p className="muted" style={{ margin: 0 }}>

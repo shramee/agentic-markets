@@ -1,8 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useRef, useEffect, useState } from 'react';
 import { isAddress, type Hex } from 'viem';
 import { JOIN, SPEND, useMist } from '@/lib/client/MistProvider';
+import { gasLow } from '@/lib/client/overview';
 import { fromUnits, toUnits, type PublicConfig } from '@/lib/shared/config';
 import { validLabel } from '@/lib/shared/names';
 import { LogRow } from './AgentLog';
@@ -11,9 +13,30 @@ import { useToken } from './format';
 import { RelayFee, useRelayQuote } from './RelayFee';
 import { useAgents, type Agent } from './useAgents';
 
-export function AgentFleet() {
+/** The button that opens the Create agent wallet dialog. `?create=1` opens it on arrival, and closing it drops that parameter. */
+export function CreateAgentWallet({ className = 'btn sm coral', label = '+ Create agent wallet', autoOpen = false, onClose }: { className?: string; label?: string; autoOpen?: boolean; onClose?: () => void }) {
   const { task } = useMist();
-  const [spawning, setSpawning] = useState(false);
+  const [open, setOpen] = useState(autoOpen);
+  return (
+    <>
+      <button className={className} onClick={() => setOpen(true)} disabled={!!task}>
+        {label}
+      </button>
+      {open && (
+        <SpawnModal
+          onClose={() => {
+            setOpen(false);
+            if (autoOpen) window.history.replaceState(window.history.state, '', '/app?section=wallets');
+            onClose?.();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export function AgentFleet() {
+  const params = useSearchParams();
   const { agents, loadError, load } = useAgents();
 
   return (
@@ -24,9 +47,7 @@ export function AgentFleet() {
           <button className="iconbtn" onClick={() => void load()}>
             refresh
           </button>
-          <button className="btn sm coral" onClick={() => setSpawning(true)} disabled={!!task}>
-            + Create agent wallet
-          </button>
+          <CreateAgentWallet autoOpen={params.get('create') === '1'} onClose={() => void load()} />
         </div>
       </div>
       <div className="panel-body">
@@ -35,17 +56,17 @@ export function AgentFleet() {
           <div className="empty">Loading agent wallets…</div>
         ) : agents.length === 0 ? (
           <div className="empty">
-            No agent wallets yet. Create one: it gets a fresh wallet, a <code>.eth</code> name and MCP access.
+            No agent wallets yet.
+            <CreateAgentWallet className="btn coral" label="Create agent wallet" onClose={() => void load()} />
           </div>
         ) : (
           <div className="agents">
             {agents.map((a) => (
-              <AgentCard key={a.id} agent={a} onChange={load} />
+              <AgentCard key={a.id} agent={a} onChange={load} topUpOpen={params.get('topup') === a.id} />
             ))}
           </div>
         )}
       </div>
-      {spawning && <SpawnModal onClose={() => (setSpawning(false), void load())} />}
     </section>
   );
 }
@@ -75,7 +96,7 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   // The fee does not depend on who receives: preview it before the agent exists.
   const fee = useRelayQuote(funding && treasury && address ? { recipient: address, gas: gas ?? '0' } : null);
   const maxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
-  if (!problem && fund + maxIn > shielded) problem = `Your treasury holds ${t.format(shielded)} ${t.symbol}: not enough for this and the relay fee.`;
+  if (!problem && fund + maxIn > shielded) problem = `Needs ${t.format(fund + maxIn)} ${t.symbol} shielded with the relay fee, holds ${t.format(shielded)}`;
 
   const spawn = async () => {
     const stages = ['Creating the agent wallet', ...(funding ? ['Quoting the relay', ...JOIN, ...SPEND, 'Logging the funding'] : [])];
@@ -169,10 +190,10 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
               submits it, so the agent wallet has no on-chain link to you. The same withdrawal pays the relayer and buys it its
               gas on Uniswap.
             </p>
-            {problem && form.name && <div className="notice">{problem}</div>}
             <button className="btn coral block" disabled={!!task || !form.name || !!problem} onClick={spawn}>
               Create and fund {fund > 0n ? `${fromUnits(fund, t.decimals)} ${t.symbol}` : ''}
             </button>
+            {(!form.name || problem) && <span className="why">{form.name ? problem : 'Needs a name'}</span>}
           </div>
         ) : (
           <div className="panel-body">
@@ -206,12 +227,18 @@ function SpawnModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<void> }) {
+function AgentCard({ agent, onChange, topUpOpen = false }: { agent: Agent; onChange: () => Promise<void>; topUpOpen?: boolean }) {
   const t = useToken();
   const { config, api, runTask, treasury, task, shielded } = useMist();
   const [editing, setEditing] = useState(false);
   const [policy, setPolicy] = useState({ maxPerTx: fromUnits(agent.maxPerTx, t.decimals), dailyLimit: fromUnits(agent.dailyLimit, t.decimals) });
-  const [topUp, setTopUp] = useState<{ amount: string; gas: string } | null>(null);
+  // An agent wallet low on gas gets AGENT_GAS by default. `?topup=<id>` opens the top-up on arrival.
+  const gasDefault = gasLow(agent, config.agentGas) ? config.agentGas : '0';
+  const [topUp, setTopUp] = useState<{ amount: string; gas: string } | null>(topUpOpen ? { amount: '', gas: gasDefault } : null);
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (topUpOpen) card.current?.scrollIntoView({ block: 'center' });
+  }, [topUpOpen]);
   const [binding, setBinding] = useState<{ device: string; path: string } | null>(null);
   const [out, setOut] = useState<{ to: string; amount: string } | null>(null);
   const { address: me } = useMist();
@@ -232,8 +259,6 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
   const topUpWanted = topUpUnits > 0n || Number(topUpGas ?? 0) > 0;
   const fee = useRelayQuote(treasury && topUpWanted ? { recipient: agent.address, gas: topUpGas ?? '0' } : null);
   const topUpMaxIn = fee.quote ? BigInt(fee.quote.terms.swapToFeeAmount) : 0n;
-  // An agent low on gas gets AGENT_GAS by default.
-  const gasDefault = Number(agent.balanceNative) < Number(config.agentGas) / 2 ? config.agentGas : '0';
 
   const fund = async () => {
     await runTask(`Topping up ${agent.name}`, [...JOIN, ...SPEND, 'Logging the funding'], async (step) => {
@@ -270,7 +295,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
     });
 
   return (
-    <article className="agent">
+    <article className="agent" ref={card}>
       <header className="agent-head">
         <div>
           <h3>{agent.name}</h3>
@@ -383,6 +408,7 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
           <button className="btn sm ghost" onClick={() => setOut({ to: '', amount: '' })} disabled={!!task || held === 0n}>
             Withdraw
           </button>
+          {held === 0n && <span className="why">No {t.symbol} held</span>}
         </div>
       )}
 
@@ -405,13 +431,17 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
             </label>
           </div>
           {topUpWanted && <RelayFee {...fee} recipientLabel="the agent wallet" />}
-          {topUpUnits + topUpMaxIn > shielded && <span className="faint" style={{ fontSize: 13 }}>That and the relay fee are more than your shielded balance.</span>}
           <div className="row">
             <button className="btn sm" disabled={!!task || !topUpWanted || !fee.quote || topUpUnits + topUpMaxIn > shielded} onClick={fund}>
               Fund {topUpUnits > 0n ? `${t.format(topUpUnits)} ${t.symbol}` : ''}
               {topUpUnits > 0n && Number(topUpGas ?? 0) > 0 ? ' + ' : ''}
               {Number(topUpGas ?? 0) > 0 ? `${topUpGas} ${config.nativeSymbol}` : ''}
             </button>
+            {!topUpWanted ? (
+              <span className="why">Needs an amount or gas</span>
+            ) : (
+              topUpUnits + topUpMaxIn > shielded && <span className="why">Needs {t.format(topUpUnits + topUpMaxIn)} {t.symbol} shielded with the relay fee</span>
+            )}
             <button className="btn sm ghost" onClick={() => setTopUp(null)}>
               Cancel
             </button>
@@ -445,6 +475,13 @@ function AgentCard({ agent, onChange }: { agent: Agent; onChange: () => Promise<
             <button className="btn sm ghost" onClick={() => setOut(null)}>
               Cancel
             </button>
+            {!isAddress(out.to) ? (
+              <span className="why">Needs a 0x recipient</span>
+            ) : outUnits <= 0n ? (
+              <span className="why">Needs an amount</span>
+            ) : (
+              outUnits > held && <span className="why">Wallet holds {t.format(held)} {t.symbol}</span>
+            )}
           </div>
           <span className="faint" style={{ fontSize: 12 }}>
             A transfer from the agent wallet, signed by its key. Caps limit the agent wallet, not you.

@@ -49,7 +49,7 @@ export async function withGas<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (e) {
     if (/insufficient (funds|balance)|INSUFFICIENT_PAYER_BALANCE/i.test((e as Error).message)) {
-      throw new PolicyError(`The agent wallet is out of ${env().nativeSymbol} for gas: its owner tops it up from the dashboard.`, 0);
+      throw new PolicyError(`The agent wallet is out of ${env().nativeSymbol} for gas.`, 0);
     }
     throw e;
   }

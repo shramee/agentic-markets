@@ -1,4 +1,4 @@
-import { toFunctionSelector, type Hex } from 'viem';
+import { erc20Abi, isAddressEqual, parseAbi, parseEventLogs, toFunctionSelector, type Hex } from 'viem';
 
 /**
  * MIST spends carry their own authorization (a proof), so the relayer submits
@@ -40,4 +40,22 @@ export interface RelayQuote {
 export function termsOf(q: RelayQuote): RelayTerms {
   const t = q.terms;
   return { swapToFeeAmount: BigInt(t.swapToFeeAmount), relayerFee: BigInt(t.relayerFee), finalRecipient: t.finalRecipient };
+}
+
+/** What the RelayRouter emits for each relayed withdrawal: `nativeOut` is what the pool bought, `relayerFee` the part that pays the relayer. */
+const routerAbi = parseAbi(['event Relayed(address indexed finalRecipient, address indexed relayer, uint256 withdrawn, uint256 swapped, uint256 nativeOut, uint256 relayerFee)']);
+
+/**
+ * What a transaction paid `recipient`, read from its logs: the tokens it
+ * transferred to it, and the native gas (the EVM's native unit) the router
+ * bought for it, which is `nativeOut` less the relayer's fee.
+ */
+export function paidTo(logs: { address: Hex; topics: readonly (Hex | readonly Hex[] | null)[]; data: Hex }[], { token, router, recipient }: { token: Hex; router: Hex; recipient: Hex }) {
+  const tokens = parseEventLogs({ abi: erc20Abi, logs: logs as never, eventName: 'Transfer' })
+    .filter((l) => isAddressEqual(l.address, token) && isAddressEqual(l.args.to, recipient))
+    .reduce((sum, l) => sum + l.args.value, 0n);
+  const native = parseEventLogs({ abi: routerAbi, logs: logs as never, eventName: 'Relayed' })
+    .filter((l) => isAddressEqual(l.address, router) && isAddressEqual(l.args.finalRecipient, recipient))
+    .reduce((sum, l) => sum + l.args.nativeOut - l.args.relayerFee, 0n);
+  return { token: tokens, native };
 }

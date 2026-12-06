@@ -158,13 +158,13 @@ function Shell() {
         ) : !address ? (
           <Gate
             title="Connect a wallet"
-            body={`Connect on ${config.chainName} (chain ${config.chainId}). Your wallet pays into the treasury. It never touches an agent wallet.`}
+            body={`${config.chainName}, chain ${config.chainId}. Your wallet pays into the treasury and never touches an agent wallet.`}
             action={<ConnectButtons />}
           />
         ) : !unlocked ? (
           <Gate
             title="Unlock your MIST identity"
-            body="Sign one message. Your MIST secret comes from that signature and stays in this browser, so the same wallet always opens the same treasury."
+            body="Your MIST secret comes from one signature and stays in this browser, so the same wallet always opens the same treasury."
             action={
               <button className="btn" onClick={unlock} disabled={!!task}>
                 Sign to unlock

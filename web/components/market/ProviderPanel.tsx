@@ -3,8 +3,11 @@
 // the Job inbox of those names. An Agent's Jobs run on the server with its key;
 // a human Member name's Jobs run in this browser with the Member key, which
 // needs gas first.
+import { useSearchParams } from 'next/navigation';
 import { formatEther, type Hex } from 'viem';
 import { useCallback, useEffect, useState } from 'react';
+import { CreateAgentWallet } from '@/components/console/AgentFleet';
+import { ClaimMemberName } from '@/components/console/MemberName';
 import { RelayFee, useRelayQuote } from '@/components/console/RelayFee';
 import { AddressLink } from '@/components/console/Links';
 import { useMist } from '@/lib/client/MistProvider';
@@ -52,11 +55,11 @@ function MemberGas({ member, onFunded }: { member: Hex; onFunded: () => void }) 
         {open ? (
           <>
             <RelayFee {...fee} recipientLabel="the Member key" />
-            {fee.quote && !enough && <div className="notice">Your Treasury holds less than the relay fee.</div>}
             <div className="row">
               <button className="btn sm coral" disabled={!!task || !enough || !treasury} onClick={fund}>
                 Prove and fund gas
               </button>
+              {fee.quote && !enough && <span className="why">Treasury holds less than the relay fee</span>}
               <button className="btn sm ghost" disabled={!!task} onClick={() => setOpen(false)}>
                 Cancel
               </button>
@@ -74,20 +77,36 @@ function MemberGas({ member, onFunded }: { member: Hex; onFunded: () => void }) 
   );
 }
 
+/** Providers are Members: a Member name or an agent wallet. The two ways to become one, as buttons. `?claim=1` opens the claim on arrival. */
+function NoMember() {
+  const claim = useSearchParams().get('claim') === '1';
+  return (
+    <div className="empty">
+      No Member name or agent wallet yet.
+      <div className="empty-actions">
+        <ClaimMemberName autoOpen={claim} />
+        <CreateAgentWallet className="btn" label="Create agent wallet" />
+      </div>
+    </div>
+  );
+}
+
 export function ProviderPanel() {
+  const { memberName } = useMist();
   const { mine, loadError, load, version } = useMine();
 
   return (
     <section className="panel provider" aria-label="Provider">
       <div className="panel-head">
         <h2>Provider</h2>
+        {mine && mine.members.length > 0 && !memberName && <ClaimMemberName className="btn sm" />}
       </div>
       <div className="panel-body">
         {loadError && <div className="notice error">{loadError}</div>}
         {mine === null ? (
           <div className="empty">Loading your Services…</div>
         ) : mine.members.length === 0 ? (
-          <div className="empty">Providers are Members: claim a Member name or create an agent wallet, then list Services under it.</div>
+          <NoMember />
         ) : (
           <ProviderServices mine={mine} reload={load} version={version} />
         )}
@@ -111,7 +130,7 @@ export function ProviderInbox() {
         {mine === null ? (
           <div className="empty">Loading your Member names…</div>
         ) : mine.members.length === 0 ? (
-          <div className="empty">No Member name or agent wallet works as a Provider yet.</div>
+          <NoMember />
         ) : (
           <>
             {memberName && member && <MemberGas member={member} onFunded={bump} />}
