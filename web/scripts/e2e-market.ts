@@ -12,8 +12,9 @@
 //      Ruling with a split, the Customer's share shielded back
 //
 // After each path the Provider's Reputation is checked on chain and through
-// the API. The Provider signs its Job steps with its Member key, and the
-// Committee signs with `scripts/committee/committee.mjs`.
+// the API. The Customer acts through the console's Jobs code
+// (`lib/client/jobs.ts`); the Provider signs its Job steps with its Member
+// key, and the Committee signs with `scripts/committee/committee.mjs`.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,7 @@ import { bytesToHex, decodeEventLog, encodeFunctionData, erc20Abi, isAddressEqua
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { ownerOf, type SentTx } from '@mistcash/sdk';
 import { hire, nextCustomerKey, providerParty, type CustomerKey } from '@/lib/client/hire';
+import { acceptDelivery, customerJobs, openDispute, readJobDocuments, requestRevision, review, type ActionContext, type CustomerJob } from '@/lib/client/jobs';
 import { consoleKey, memberKey } from '@/lib/client/identity';
 import { shieldKeys, spentKeysHolding } from '@/lib/client/shield';
 import { ME, type MistTreasuryService } from '@/lib/client/treasury';
@@ -297,8 +299,8 @@ export async function runMarket(run: MarketRun): Promise<void> {
     const doc = await seal('delivery', hired, provider, provider, body);
     const r = await escrow(provider.account, 'deliver', encodeFunctionData({ abi: escrowAbi, functionName: 'deliver', args: [hired.id, doc.hash] }));
     assert(events(r, 'JobDelivered')[0]?.deliveryHash === doc.hash, `the Provider delivers Job #${hired.id}`);
-    await jobIn(hired.id, 'Delivered');
-    await read(doc.hash, 'delivery', hired.customer, 'customer', body);
+    const docs = await readJobDocuments(apiGet, await customerJob(hired, 'Delivered'));
+    assert(docs.bodies.delivery === body, `the Customer opens the Delivery and it matches the hash on chain`);
     return doc;
   }
 
@@ -320,21 +322,41 @@ export async function runMarket(run: MarketRun): Promise<void> {
 
   const feeAddress = await pub.readContract({ address: market.escrow, abi: escrowAbi, functionName: 'feeAddress' });
 
+  // The Customer's side, as the console's Jobs panel runs it.
+  const apiGet = <T,>(path: string) => api<T>(path);
+  const actions: ActionContext = { config, pub, store: (request) => api('/api/market/documents', { body: request }), step: (s) => console.log(`   · ${s}`) };
+  /** The Job as the Customer's Jobs list has it, once the index shows `status`. */
+  async function customerJob(hired: Hired, status: JobStatus): Promise<CustomerJob> {
+    await jobIn(hired.id, status);
+    const { jobs } = await customerJobs(config, pub, keyOf, apiGet);
+    const job = jobs.find((j) => j.id === hired.id);
+    assert(job?.job.status === status && job.key.index === hired.key.index, `the Customer's Jobs list shows Job #${hired.id} ${status} on key #${hired.key.index}`);
+    return job!;
+  }
+  /** A Customer action's receipt, after printing its link. */
+  async function customerTx(label: string, sent: Promise<Hex>): Promise<TransactionReceipt> {
+    const hash = await sent;
+    console.log(`   ${label}: ${link(hash)}`);
+    return (await pub.getTransactionReceipt({ hash })) as TransactionReceipt;
+  }
+
   // ── A. Delivery, Revision, release, Review ──────────────────────────────
   console.log('\nJob A: hire, accept, Delivery, Revision, second Delivery, release, Review');
   const briefA = 'Compare three privacy-preserving payment designs in one page.';
   const a = await hireJob(briefA);
   await providerAccepts(a, briefA);
   await deliver(a, 'Memo v1: the three designs, compared.');
-  const revision = await seal('revision', a, a.customer, provider, 'Add a table of the trade-offs.');
-  let r = await escrow(a.customer.account, 'requestRevision', encodeFunctionData({ abi: escrowAbi, functionName: 'requestRevision', args: [a.id, revision.hash] }));
-  assert(events(r, 'RevisionRequested').length === 1, `the Customer asks for Job #${a.id}'s one Revision`);
+  const jobA = await customerJob(a, 'Delivered');
+  const docsA = await readJobDocuments(apiGet, jobA);
+  let r = await customerTx('requestRevision', requestRevision(actions, jobA, 'Add a table of the trade-offs.', docsA.providerInbox));
+  const revisionHash = events(r, 'RevisionRequested')[0]?.revisionHash as Hex;
+  assert(!!revisionHash, `the Customer asks for Job #${a.id}'s one Revision`);
   const revised = await jobIn(a.id, 'Accepted');
-  assert(revised.revised && revised.revisionHash?.toLowerCase() === revision.hash.toLowerCase(), 'the app records the Revision');
-  await read(revision.hash, 'revision', provider, 'provider', 'Add a table of the trade-offs.');
+  assert(revised.revised && revised.revisionHash?.toLowerCase() === revisionHash.toLowerCase(), 'the app records the Revision');
+  await read(revisionHash, 'revision', provider, 'provider', 'Add a table of the trade-offs.');
   await deliver(a, 'Memo v2: the designs, compared, with a trade-off table.');
   const providerBefore = await balance(provider.account.address);
-  r = await escrow(a.customer.account, 'acceptDelivery', encodeFunctionData({ abi: escrowAbi, functionName: 'acceptDelivery', args: [a.id] }));
+  r = await customerTx('acceptDelivery', acceptDelivery(actions, await customerJob(a, 'Delivered')));
   const released = events(r, 'JobReleased')[0];
   const fee = PRICE / 4n;
   assert(released?.amount === PRICE - fee && released?.fee === fee, `release pays the Provider ${fmt(PRICE - fee)} and a ${fmt(fee)} Platform Fee`);
@@ -342,7 +364,7 @@ export async function runMarket(run: MarketRun): Promise<void> {
   assert((await balance(provider.account.address)) === providerBefore + PRICE - fee, "the Provider's Member key received its 75%");
   await jobIn(a.id, 'Released');
   await reputationIs(provider.name, start, { jobsCompleted: 1 }, 'the release');
-  r = await escrow(a.customer.account, 'review', encodeFunctionData({ abi: escrowAbi, functionName: 'review', args: [a.id, REVIEW.score, REVIEW.note] }));
+  r = await customerTx('review', review(actions, await customerJob(a, 'Released'), REVIEW.score, REVIEW.note));
   assert(events(r, 'JobReviewed')[0]?.score === REVIEW.score, `the Customer reviews Job #${a.id}: ${REVIEW.score}/5`);
   await reputationIs(provider.name, start, { jobsCompleted: 1, reviewCount: 1, scoreSum: REVIEW.score }, 'the Review');
   const { reviews } = await api<{ reviews: { jobId: string; score: number; note: string; author: string }[] }>(`/api/market/providers/${encodeURIComponent(provider.name)}`);
@@ -364,11 +386,15 @@ export async function runMarket(run: MarketRun): Promise<void> {
   const c = await hireJob(briefC);
   await providerAccepts(c, briefC);
   const deliveryC = await deliver(c, 'Summary: two of the votes.');
-  const statement = await seal('dispute', c, c.customer, provider, 'The summary covers two of the five votes.');
-  r = await escrow(c.customer.account, 'dispute', encodeFunctionData({ abi: escrowAbi, functionName: 'dispute', args: [c.id, statement.hash] }));
-  assert(events(r, 'JobDisputed').length === 1, `the Customer disputes Job #${c.id}`);
+  const statementBody = 'The summary covers two of the five votes.';
+  const jobCDelivered = await customerJob(c, 'Delivered');
+  const docsC = await readJobDocuments(apiGet, jobCDelivered);
+  r = await customerTx('dispute', openDispute(actions, jobCDelivered, statementBody, docsC.providerInbox));
+  const disputeHash = events(r, 'JobDisputed')[0]?.disputeHash as Hex;
+  assert(!!disputeHash, `the Customer disputes Job #${c.id}`);
   await jobIn(c.id, 'Disputed');
-  await read(statement.hash, 'dispute', provider, 'provider', 'The summary covers two of the five votes.');
+  await read(disputeHash, 'dispute', provider, 'provider', statementBody);
+  const statement = { hash: disputeHash, opening: await read(disputeHash, 'dispute', c.customer, 'customer', statementBody) };
   const response = await seal('response', c, provider, provider, 'The other three votes were cancelled; the summary says so.');
   r = await escrow(provider.account, 'respond', encodeFunctionData({ abi: escrowAbi, functionName: 'respond', args: [c.id, response.hash] }));
   assert(events(r, 'DisputeResponded')[0]?.responseHash === response.hash, `the Provider responds to the Dispute on Job #${c.id}`);

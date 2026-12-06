@@ -220,16 +220,16 @@ if (!(await recipient.isMember(book.reserve, ME))) {
   await join(recipient);
   await saveWallet(recipient, providerStore);
 }
-console.log('recipient withdraws the payment to its Member key through the router, buying it 1 native of gas');
+console.log('recipient withdraws the payment to its Member key through the router, buying it 2 native of gas for its Job steps');
 recipient.notes.push({ ...received, id: ME, kind: 'deposit' });
 const out = providerMember.address;
 const [outUsdc, outGas] = await Promise.all([balance(out), pub.getBalance({ address: out })]);
-const q3 = await quote(out, '1');
+const q3 = await quote(out, '2');
 await recipient.spend({ id: ME, reserve: book.reserve, amount: 0n, withdraw: usdc(40), withdrawTo: q3.router, txPayload: BigInt(q3.payload) });
 await saveWallet(recipient, providerStore);
 const got = (await balance(out)) - outUsdc;
 assert(got === usdc(40) - BigInt(q3.terms.swapToFeeAmount), `recipient got ${fmt(got)} of 40 USDC after the relay fee`);
-assert((await pub.getBalance({ address: out })) - outGas >= parseEther('1'), 'and at least 1 native of gas');
+assert((await pub.getBalance({ address: out })) - outGas >= parseEther('2'), 'and at least 2 native of gas');
 
 console.log('unpaid spends are refused');
 const stray = (input: bigint[]) => encodeFunctionData({ abi, functionName: 'handleZkp', args: [[0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], input as never, []] });
