@@ -49,13 +49,32 @@ export async function spentKeysHolding(keyOf: (index: number) => Hex, pub: Publi
   return held.filter((k): k is HeldKey => k !== null);
 }
 
+/**
+ * Sends a transaction that builds on the one before it (a deposit after its
+ * approve). Hashio can answer the gas estimate from a node that has not yet
+ * seen the previous receipt's state, so the estimate reverts and nothing is
+ * sent: that is retried a few times, a few seconds apart. Any other error, or
+ * a revert that persists, is thrown.
+ */
+export async function sendAfterPrevious(send: () => Promise<Hex>, opts: { tries?: number; delayMs?: number } = {}): Promise<Hex> {
+  const { tries = 5, delayMs = 3_000 } = opts;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await send();
+    } catch (e) {
+      if (attempt >= tries || !/revert/i.test((e as Error).message ?? '')) throw e;
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+}
+
 /** A ChainAdapter whose writes are the key's own transactions, signed locally and paid from its balance. */
 export function keyChain(config: PublicConfig, pub: PublicClient, account: PrivateKeyAccount, onSent?: (hash: Hex) => void): ChainAdapter {
   const wallet = createWalletClient({ account, chain: chainOf(config), transport: http(config.rpcUrl) });
   return {
     readContract: (address, functionName, args) => pub.readContract({ address, abi: coreAbi, functionName: functionName as never, args: args as never }),
     sendTransaction: async ({ to, data, value }) => {
-      const hash = await wallet.sendTransaction({ to, data, value });
+      const hash = await sendAfterPrevious(() => wallet.sendTransaction({ to, data, value }));
       onSent?.(hash);
       const r = await pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
       return { hash, receipt: { transactionHash: hash, gasUsed: r.gasUsed, status: r.status, logs: r.logs } };
