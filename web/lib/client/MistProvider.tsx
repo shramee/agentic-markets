@@ -71,6 +71,8 @@ export interface MistState {
   checkInbox: () => Promise<number>;
   /** The private key of this identity's `index`th one-time Customer key. */
   customerKey: (index: number) => Hex;
+  /** The Member key and the Treasury inbox keys a human Provider signs and opens documents with. */
+  memberSigner: () => { memberKey: Hex; inbox: ReturnType<typeof inboxKeys> };
   /** Run `fn` as a task with these stages; `step(label)` moves to a stage. */
   runTask: <T>(label: string, stages: string[], fn: (step: (s: string) => void) => Promise<T>) => Promise<T | null>;
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -329,6 +331,11 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
     [session],
   );
 
+  const memberSigner = useCallback(() => {
+    if (!session) throw new Error('Unlock your MIST identity first.');
+    return { memberKey: memberKey(session.secret), inbox: inboxKeys(session.secret) };
+  }, [session]);
+
   const value = useMemo<MistState>(
     () => ({
       config,
@@ -357,10 +364,11 @@ export function MistProvider({ config, children }: { config: PublicConfig; child
       claimMemberName,
       checkInbox,
       customerKey,
+      memberSigner,
       runTask,
       api,
     }),
-    [config, publicClient, address, session, view, publicUsdc, native, backend, memberName, task, wallet, error, unlock, refresh, faucet, addToTreasury, quote, withdraw, payPrivately, claimMemberName, checkInbox, customerKey, runTask, api],
+    [config, publicClient, address, session, view, publicUsdc, native, backend, memberName, task, wallet, error, unlock, refresh, faucet, addToTreasury, quote, withdraw, payPrivately, claimMemberName, checkInbox, customerKey, memberSigner, runTask, api],
   );
 
   return <MistContext.Provider value={value}>{children}</MistContext.Provider>;
