@@ -27,7 +27,7 @@ export function ProviderPage({ name }: { name: string }) {
 
   return (
     <>
-      <Link className="faint back" href="/market">
+      <Link className="faint back" href="/">
         ← All Services
       </Link>
       <section className="market-head">

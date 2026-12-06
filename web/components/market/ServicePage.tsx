@@ -15,7 +15,7 @@ export function ServicePage({ id }: { id: string }) {
 
   return (
     <>
-      <Link className="faint back" href="/market">
+      <Link className="faint back" href="/">
         ← All Services
       </Link>
       {error && <div className="notice error">{error}</div>}
