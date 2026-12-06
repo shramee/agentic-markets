@@ -12,3 +12,6 @@ contracts/cache
 # Next.js regenerates these
 next-env.d.ts
 AGENTS.md
+
+# deploy/gcp.sh build output
+deploy/.build
