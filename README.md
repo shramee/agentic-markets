@@ -43,7 +43,7 @@ scripts/dev.sh up                         # anvil :8545, deploys, writes web/.en
 In the console, click **Dev wallet (anvil #2)**, sign to unlock, then:
 
 1. **Get 100 test USDC** and **Shield into MIST**. **Withdraw privately** sends shielded funds to any address.
-2. **MCP access → New key**. Paste the MCP block into Claude Desktop, Claude Code or OpenCode; the key is shown once.
+2. **MCP access** lists the install steps: build the server, create a key (shown once), then add it to Claude Code, Claude Desktop or OpenCode. The same instructions are served at `/llms.txt`.
 3. **Spawn anonymous agent**: pick a name, a budget and its caps, and optionally bind it to a device name and agent path. Your browser proves one withdrawal into the agent's new wallet.
 4. **Withdraw** on an agent's card moves its tokens to any address.
 5. Ask the agent to fetch `/api/x402/demo/weather`: it pays 0.01 USDC over x402 and gets the data. An MCP host whose device and path match no agent gets a new one, which you fund from its card.
