@@ -7,13 +7,17 @@ import { checkReveal, DOCUMENT_KINDS, type DocumentKind, type DocumentOpening } 
 import { escrowAbi } from './market-escrow';
 import type { JobView } from './market-jobs';
 
+/** The Job fields that hold a hash or nothing. */
+type HashField = { [K in keyof JobView]: JobView[K] extends Hex | null ? K : never }[keyof JobView];
+
 /** The Job field each kind of document is committed to. A new kind needs one line here. */
-export const DOCUMENT_FIELDS: Record<DocumentKind, 'briefHash' | 'revisionHash' | 'deliveryHash' | 'responseHash'> = {
+export const DOCUMENT_FIELDS = {
   brief: 'briefHash',
   revision: 'revisionHash',
   delivery: 'deliveryHash',
   response: 'responseHash',
-};
+  dispute: 'disputeHash',
+} as const satisfies Record<DocumentKind, HashField>;
 
 /** The Escrow's Platform Fee, in basis points of what goes to the Provider. */
 export const FEE_BPS = 2_500n;
@@ -30,7 +34,7 @@ export interface DocumentSlot {
 }
 
 /** The documents on a Job's chain record: only the kinds whose hash is set, in the order of `DOCUMENT_KINDS`. */
-export function documentSlots(job: Pick<JobView, 'briefHash' | 'revisionHash' | 'deliveryHash' | 'responseHash'>): DocumentSlot[] {
+export function documentSlots(job: Pick<JobView, (typeof DOCUMENT_FIELDS)[DocumentKind]>): DocumentSlot[] {
   return DOCUMENT_KINDS.flatMap((kind) => {
     const hash = job[DOCUMENT_FIELDS[kind]];
     return isZero(hash) ? [] : [{ kind, hash: hash.toLowerCase() as Hex }];

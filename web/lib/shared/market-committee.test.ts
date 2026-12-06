@@ -36,10 +36,11 @@ describe('DOCUMENT_FIELDS', () => {
 
 describe('documentSlots', () => {
   it('lists the documents whose hash the Job records, lowercased, skipping unset and zero hashes', () => {
-    const slots = documentSlots(job({ briefHash: `0x${'AB'.repeat(32)}`, deliveryHash: `0x${'cd'.repeat(32)}`, revisionHash: zero }));
+    const slots = documentSlots(job({ briefHash: `0x${'AB'.repeat(32)}`, deliveryHash: `0x${'cd'.repeat(32)}`, revisionHash: zero, disputeHash: `0x${'ef'.repeat(32)}` }));
     expect(slots).toEqual([
       { kind: 'brief', hash: `0x${'ab'.repeat(32)}` },
       { kind: 'delivery', hash: `0x${'cd'.repeat(32)}` },
+      { kind: 'dispute', hash: `0x${'ef'.repeat(32)}` },
     ]);
   });
 });
@@ -53,6 +54,20 @@ describe('verifyReveal', () => {
     expect(verifyReveal(j, slot, d.opening)).toBe('verified');
     expect(verifyReveal(j, slot, { ...d.opening, body: 'Another summary.' })).toBe('mismatch');
     expect(verifyReveal(job({ id: '4' }), slot, d.opening)).toBe('mismatch');
+    expect(verifyReveal(j, { kind: 'response', hash: d.hash }, d.opening)).toBe('mismatch');
+  });
+});
+
+describe('verifyReveal of a Dispute statement', () => {
+  it("matches the Job's disputeHash, and not another Job's, another kind's or an altered statement", async () => {
+    const d = await sealDocument({ kind: 'dispute', jobId: 3n, customer, provider, body: 'The Delivery misses what the brief asked for.', inboxes });
+    const j = job({ disputeHash: d.hash });
+    const [slot] = documentSlots(j);
+    expect(slot).toEqual({ kind: 'dispute', hash: d.hash });
+    expect(verifyReveal(j, slot, null)).toBe('unrevealed');
+    expect(verifyReveal(j, slot, d.opening)).toBe('verified');
+    expect(verifyReveal(j, slot, { ...d.opening, body: 'Something else.' })).toBe('mismatch');
+    expect(verifyReveal(job({ id: '4', disputeHash: d.hash }), slot, d.opening)).toBe('mismatch');
     expect(verifyReveal(j, { kind: 'response', hash: d.hash }, d.opening)).toBe('mismatch');
   });
 });
