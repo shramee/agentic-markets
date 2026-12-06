@@ -1,4 +1,4 @@
-import { HttpError, body, handle, json } from '@/lib/server/http';
+import { HttpError, body, handle, json, publicRead } from '@/lib/server/http';
 import { callerMembers } from '@/lib/server/market-auth';
 import { MarketIndexer } from '@/lib/server/services/market-indexer';
 import { MarketService } from '@/lib/server/services/market';
@@ -16,7 +16,7 @@ export const GET = handle(async (req: Request) => {
   if (parsed.search.sort === 'reputation') await MarketIndexer.fresh();
   const bound = await MemberService.bound(MarketService.providers());
   const services = MarketService.list(parsed.search, false, [...bound]);
-  return json({ services, reputations: await MarketService.reputations(services) });
+  return json({ services, reputations: await MarketService.reputations(services) }, { headers: publicRead(10, 15) });
 });
 
 /**

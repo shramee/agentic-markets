@@ -1,5 +1,5 @@
 import { marketEnv } from '@/lib/server/env';
-import { HttpError, handle, json } from '@/lib/server/http';
+import { HttpError, handle, json, publicRead } from '@/lib/server/http';
 import { MarketIndexer } from '@/lib/server/services/market-indexer';
 import { intParam, memberNamehash } from '@/lib/shared/market-jobs';
 
@@ -21,5 +21,5 @@ export const GET = handle(async (req: Request, ctx: Ctx) => {
   if (typeof offset === 'object') throw new HttpError(400, offset.error);
   await MarketIndexer.fresh();
   const [reputation, account] = await Promise.all([MarketIndexer.reputationOf(member.hash), MarketIndexer.account(member.hash)]);
-  return json({ name: member.name, namehash: member.hash, account, reputation, reviews: MarketIndexer.reviews(member.hash, limit, offset) });
+  return json({ name: member.name, namehash: member.hash, account, reputation, reviews: MarketIndexer.reviews(member.hash, limit, offset) }, { headers: publicRead(10, 15) });
 });
