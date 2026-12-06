@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobView } from '@/lib/shared/market-jobs';
-import { agentTotals, customerSummary, lowGas, providerFigures, providerJobs, refundsHeld } from './overview';
+import { agentTotals, customerSummary, lowGas, providerFigures, providerJobs, refundsHeld, singleFlight } from './overview';
 
 const HASH = `0x${'11'.repeat(32)}` as const;
 const ADDR = `0x${'22'.repeat(20)}` as const;
@@ -134,5 +134,46 @@ describe('refundsHeld', () => {
       { key: { index: 2 }, usdc: 250_000n },
     ]);
     expect(r).toEqual({ keys: 2, usdc: 1_250_000n });
+  });
+});
+
+describe('singleFlight', () => {
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((r) => (open = r));
+    return { opened, open };
+  };
+
+  it('drops a call made while a load is running', async () => {
+    const g = gate();
+    let started = 0;
+    const run = singleFlight(async () => {
+      started++;
+      await g.opened;
+    });
+    const first = run();
+    await run();
+    await run();
+    expect(started).toBe(1);
+    g.open();
+    await first;
+    await run();
+    expect(started).toBe(2);
+  });
+
+  it('runs one more load after the running one when asked to queue', async () => {
+    const g = gate();
+    let started = 0;
+    const run = singleFlight(async () => {
+      started++;
+      await g.opened;
+    });
+    const first = run();
+    await run(true);
+    await run(true);
+    expect(started).toBe(1);
+    g.open();
+    await first;
+    expect(started).toBe(2);
   });
 });

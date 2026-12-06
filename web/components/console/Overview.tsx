@@ -2,7 +2,7 @@
 // The console's landing section: what needs the owner first, then one card for
 // every section with its numbers, each linking to its section.
 import Link from 'next/link';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Score } from '@/components/market/Reputation';
 import { customerJobs, type CustomerJobs as CustomerData } from '@/lib/client/jobs';
 import { useMist } from '@/lib/client/MistProvider';
@@ -14,6 +14,7 @@ import {
   providerFigures,
   providerJobs,
   refundsHeld,
+  singleFlight,
   type OverviewAgent,
   type ProviderFigures,
 } from '@/lib/client/overview';
@@ -22,27 +23,31 @@ import { useToken } from './format';
 import { sectionHref, type SectionId } from './sections';
 
 const REFRESH_MS = 15_000;
+/** The Customer and Provider reads scan the chain and the Job index, so they run less often. */
+const SLOW_REFRESH_MS = 60_000;
 
-/** Loads on mount, after each console task and every few seconds while idle. */
-function usePolled<T>(load: () => Promise<T>) {
+/** Loads on mount, right after each console task and every `every` ms while idle. A load never starts while the last is running. */
+function usePolled<T>(load: () => Promise<T>, every = REFRESH_MS) {
   const { task } = useMist();
   const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null });
-  const run = useCallback(
+  const run = useMemo(
     () =>
-      load().then(
-        (data) => setState({ data, error: null }),
-        (e: Error) => setState((s) => ({ ...s, error: e.message })),
+      singleFlight(() =>
+        load().then(
+          (data) => setState({ data, error: null }),
+          (e: Error) => setState((s) => ({ ...s, error: e.message })),
+        ),
       ),
     [load],
   );
   useEffect(() => {
-    if (!task) void run();
+    if (!task) void run(true);
   }, [task, run]);
   useEffect(() => {
     if (task) return;
-    const timer = setInterval(() => void run(), REFRESH_MS);
+    const timer = setInterval(() => void run(), every);
     return () => clearInterval(timer);
-  }, [task, run]);
+  }, [task, run, every]);
   return state;
 }
 
@@ -87,7 +92,7 @@ export function Overview() {
 
   const agents = usePolled(useCallback(async () => (await api<{ agents: OverviewAgent[] }>('/api/agents')).agents, [api]));
   const keys = usePolled(useCallback(async () => (await api<{ keys: unknown[] }>('/api/keys')).keys.length, [api]));
-  const customer = usePolled<CustomerData | null>(useCallback(async () => (market ? customerJobs(config, publicClient, customerKey, api) : null), [market, config, publicClient, customerKey, api]));
+  const customer = usePolled<CustomerData | null>(useCallback(async () => (market ? customerJobs(config, publicClient, customerKey, api) : null), [market, config, publicClient, customerKey, api]), SLOW_REFRESH_MS);
   const provider = usePolled<MemberStats[]>(
     useCallback(async () => {
       if (!market) return [];
@@ -103,6 +108,7 @@ export function Overview() {
         }),
       );
     }, [market, api, publicClient]),
+    SLOW_REFRESH_MS,
   );
 
   const totals = agents.data && agentTotals(agents.data, t.decimals);

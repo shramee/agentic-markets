@@ -117,3 +117,29 @@ export async function providerJobs(api: <T>(path: string) => Promise<T>, member:
     if (page.length < PAGE) return jobs;
   }
 }
+
+/**
+ * Runs `load` one at a time. A call made while a load is running is dropped,
+ * or with `queue` it runs once after that load settles. `load` must not reject.
+ */
+export function singleFlight(load: () => Promise<void>) {
+  let running = false;
+  let queued = false;
+  const run = async (queue = false): Promise<void> => {
+    if (running) {
+      if (queue) queued = true;
+      return;
+    }
+    running = true;
+    try {
+      await load();
+    } finally {
+      running = false;
+    }
+    if (queued) {
+      queued = false;
+      await run();
+    }
+  };
+  return run;
+}
