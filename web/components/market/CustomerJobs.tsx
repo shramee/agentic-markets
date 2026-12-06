@@ -69,8 +69,8 @@ export function CustomerJobs() {
     const timer = setInterval(async () => {
       const fresh = await customerJobs(config, publicClient, customerKey, api, keyStore).catch(() => null);
       if (fresh) setLoaded(fresh);
-      if ((fresh && stateOf(fresh.jobs.find((j) => j.id === watch.id)?.job) !== watch.from) || ++tries >= 15) setWatch(null);
-    }, 2000);
+      if ((fresh && stateOf(fresh.jobs.find((j) => j.id === watch.id)?.job) !== watch.from) || ++tries >= 8) setWatch(null);
+    }, 5_000);
     return () => clearInterval(timer);
   }, [watch, task, config, publicClient, customerKey, keyStore, api]);
 

@@ -18,7 +18,7 @@ export function makeWagmiConfig(cfg: PublicConfig) {
     chains: [chain],
     connectors,
     transports: { [chain.id]: http(cfg.rpcUrl) },
-    pollingInterval: 2_000,
+    pollingInterval: 5_000,
     storage: createStorage({ storage: cookieStorage }),
     ssr: true,
   });
