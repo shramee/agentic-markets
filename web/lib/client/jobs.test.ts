@@ -172,7 +172,7 @@ function actions(opts: { status?: 'success' | 'reverted' } = {}) {
     pub: { waitForTransactionReceipt: async () => ({ status: opts.status ?? 'success' }) },
     store: async (r: unknown) => void stored.push(r as Record<string, unknown>),
     step: (s: string) => void steps.push(s),
-    wallet: (acct) => {
+    wallet: (acct: { address: Hex }) => {
       expect(acct.address).toBe(account.address);
       return {
         writeContract: async (p: never) => {
