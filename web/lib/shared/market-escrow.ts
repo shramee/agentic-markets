@@ -9,6 +9,10 @@ export const registryAbi = parseAbi(['function addressOf(bytes32 namehash) view 
 
 export const escrowAbi = parseAbi([
   'function fund(bytes32 providerName, uint256 price, uint64 deliveryTime, bytes32 briefHash) returns (uint256 jobId)',
+  'function acceptDelivery(uint256 jobId)',
+  'function requestRevision(uint256 jobId, bytes32 revisionHash)',
+  'function dispute(uint256 jobId, bytes32 disputeHash)',
+  'function review(uint256 jobId, uint8 score, string note)',
   'event JobFunded(uint256 indexed jobId, bytes32 indexed providerName, address indexed provider, address customer, uint256 price, uint64 deliveryTime, bytes32 briefHash)',
   'event JobAccepted(uint256 indexed jobId, uint64 deliverBy)',
   'event JobDeclined(uint256 indexed jobId)',
@@ -21,6 +25,7 @@ export const escrowAbi = parseAbi([
   'event DisputeResponded(uint256 indexed jobId, bytes32 responseHash)',
   'event JobRuled(uint256 indexed jobId, uint16 customerBps, string reason)',
   'event JobReviewed(uint256 indexed jobId, bytes32 indexed providerName, uint8 score, string note)',
+  'function rule(uint256 jobId, uint16 customerBps, string reason)',
   'function reputationOf(bytes32 providerName) view returns ((uint64 jobsCompleted, uint64 reviewCount, uint64 scoreSum, uint64 disputesLost))',
   'function acceptWindow() view returns (uint64)',
   'function inspectionWindow() view returns (uint64)',
