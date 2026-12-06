@@ -4,14 +4,14 @@
 // missed and leaves a Review. Revision notes and Dispute statements are sealed
 // to the key's inbox and the Provider's, stored first, and their hash goes on
 // chain.
-import { bytesToHex, createWalletClient, erc20Abi, http, type Hex, type PublicClient } from 'viem';
+import { bytesToHex, createWalletClient, erc20Abi, http, type Hex, type PublicClient, type WalletClient } from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 import { chainOf, type PublicConfig } from '@/lib/shared/config';
 import { FUNDED_NONCE } from '@/lib/shared/customer-key';
 import { MAX_NOTE_BYTES, escrowAbi } from '@/lib/shared/market-escrow';
 import type { JobView } from '@/lib/shared/market-jobs';
 import { openDocument, sealDocument, storeMessage, storeRequest, type DocumentKind, type JobDocumentView, type Party } from '@/lib/shared/market-documents';
-import { inboxKeys } from '@/lib/shared/receive';
+import { inboxKeys, type MistReceive } from '@/lib/shared/receive';
 
 type Market = NonNullable<PublicConfig['market']>;
 
@@ -77,16 +77,29 @@ export async function customerJobs(
   return { jobs: perKey.flat().sort((a, b) => (a.id < b.id ? 1 : -1)), now: Number(block.timestamp) };
 }
 
+export type DocumentProblem = 'missing' | 'unreadable';
+
 /** The documents of a Job the Customer key can open. */
 export interface JobDocuments {
   /** Plain bodies by kind, for the documents that opened and hash to the Job's on-chain field. */
   bodies: Partial<Record<'brief' | 'revision' | 'delivery' | 'dispute', string>>;
-  /** The Provider's inbox key: from its latest document on the Job, else the brief's. */
+  /** Why a document the Job's on-chain field names did not open: not stored, or stored but not this key's or not matching its hash. */
+  problems: Partial<Record<'brief' | 'revision' | 'delivery' | 'dispute', DocumentProblem>>;
+  /** The Provider's inbox key: from a document the Job's on-chain Delivery or response hash names, else their Member name's `mist.receive`. */
   providerInbox: Hex | null;
 }
 
-/** Reads the Job's brief, Revision note, Delivery and Dispute statement and opens each with the key's inbox. */
-export async function readJobDocuments(api: <T>(path: string) => Promise<T>, c: CustomerJob): Promise<JobDocuments> {
+/** What the reads need from the app: its API, and the Escrow's Provider name lookup. */
+export type Api = <T>(path: string) => Promise<T>;
+
+/**
+ * Reads the Job's brief, Revision note, Delivery and Dispute statement and
+ * opens each with the key's inbox. The Provider's inbox is taken only from a
+ * stored document whose hash the Job records (`deliveryHash`, `responseHash`),
+ * since anyone naming the Job's parties can store others; without one it is
+ * the Member name's `mist.receive` inbox.
+ */
+export async function readJobDocuments(api: Api, c: CustomerJob): Promise<JobDocuments> {
   const { job, id, key } = c;
   const inbox = inboxKeys(key.privateKey);
   const q = new URLSearchParams({ job: id.toString(), customer: job.customer, provider: job.provider });
@@ -97,21 +110,33 @@ export async function readJobDocuments(api: <T>(path: string) => Promise<T>, c: 
       () => null,
     ),
   ]);
-  const fields: [DocumentKind, Hex | null][] = [
+  const byHash = (kind: DocumentKind, hash: Hex) => (kind === 'brief' ? brief : documents.find((d) => d.kind === kind && d.hash.toLowerCase() === hash.toLowerCase())) ?? null;
+  const fields: ['brief' | 'revision' | 'delivery' | 'dispute', Hex | null][] = [
     ['brief', job.briefHash],
     ['revision', job.revisionHash],
     ['delivery', job.deliveryHash],
     ['dispute', job.disputeHash],
   ];
   const bodies: JobDocuments['bodies'] = {};
+  const problems: JobDocuments['problems'] = {};
   for (const [kind, hash] of fields) {
     if (!hash) continue;
-    const doc = kind === 'brief' ? brief : documents.find((d) => d.hash.toLowerCase() === hash.toLowerCase() && d.kind === kind);
-    const opened = doc && (await openDocument(inbox.secretKey, doc.envelopes.customer, kind, hash));
-    if (opened) bodies[kind as keyof JobDocuments['bodies']] = opened.body;
+    const doc = byHash(kind, hash);
+    if (!doc) {
+      problems[kind] = 'missing';
+      continue;
+    }
+    const opened = await openDocument(inbox.secretKey, doc.envelopes.customer, kind, hash);
+    if (opened) bodies[kind] = opened.body;
+    else problems[kind] = 'unreadable';
   }
-  const latest = [...documents].reverse().find((d) => d.author === 'provider') ?? brief;
-  return { bodies, providerInbox: latest?.inboxes.provider ?? null };
+  const named = [job.responseHash && byHash('response', job.responseHash), job.deliveryHash && byHash('delivery', job.deliveryHash)].find((d) => d);
+  let providerInbox: Hex | null = named ? named.inboxes.provider : null;
+  if (!providerInbox && job.providerName) {
+    const r = await api<{ mistReceive: MistReceive | null }>(`/api/ens/resolve/${encodeURIComponent(job.providerName)}`).catch(() => null);
+    providerInbox = r?.mistReceive?.inbox ?? null;
+  }
+  return { bodies, problems, providerInbox };
 }
 
 export const ACTION_STAGES = { seal: 'Sealing the note', send: 'Sending from the Customer key' } as const;
@@ -123,12 +148,14 @@ export interface ActionContext {
   /** Stores a sealed document through `POST /api/market/documents`. */
   store: (request: ReturnType<typeof storeRequest>) => Promise<unknown>;
   step: (stage: string) => void;
+  /** The wallet a Customer key signs and sends with. */
+  wallet?: (account: PrivateKeyAccount) => Pick<WalletClient, 'writeContract'>;
 }
 
 async function send(ctx: ActionContext, market: Market, c: CustomerJob, call: { functionName: string; args: readonly unknown[] }): Promise<Hex> {
   ctx.step(ACTION_STAGES.send);
-  const wallet = createWalletClient({ account: c.key.account, chain: chainOf(ctx.config), transport: http(ctx.config.rpcUrl) });
-  const hash = await wallet.writeContract({ address: market.escrow, abi: escrowAbi, ...call } as Parameters<typeof wallet.writeContract>[0]);
+  const wallet = (ctx.wallet ?? ((account) => createWalletClient({ account, chain: chainOf(ctx.config), transport: http(ctx.config.rpcUrl) })))(c.key.account);
+  const hash = await wallet.writeContract({ address: market.escrow, abi: escrowAbi, ...call } as never);
   const receipt = await ctx.pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
   if (receipt.status !== 'success') throw new Error(`Transaction reverted: ${hash}`);
   return hash;

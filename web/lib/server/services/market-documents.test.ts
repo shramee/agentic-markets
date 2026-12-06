@@ -23,7 +23,7 @@ const inboxes = { customer: bytesToHex(keys.customer.publicKey), provider: bytes
 
 const seal = (kind: DocumentKind, body: string, jobId = kind === 'brief' ? 0n : 4n) =>
   sealDocument({ kind, jobId, customer: customer.address, provider: provider.address, body, inboxes });
-const request = async (sealed: SealedDocument, signer = sealed.opening.kind === 'brief' || sealed.opening.kind === 'revision' ? customer : provider) =>
+const request = async (sealed: SealedDocument, signer = sealed.opening.kind === 'brief' || sealed.opening.kind === 'revision' || sealed.opening.kind === 'dispute' ? customer : provider) =>
   storeRequest(sealed, inboxes, await signer.signMessage({ message: storeMessage(sealed.hash) })) as unknown as Record<string, unknown>;
 
 async function fails(p: Promise<unknown> | (() => unknown)) {
@@ -60,6 +60,16 @@ describe('MarketDocuments store', () => {
     const [doc] = MarketDocuments.forJob('4', customer.address, provider.address);
     expect(doc.author).toBe('provider');
     expect((await openDocument(keys.customer.secretKey, doc.envelopes.customer, 'delivery', doc.hash))?.body).toBe('Old pond / frog');
+  });
+
+  it('stores a Dispute statement signed by the Customer key and refuses one signed by the Provider', async () => {
+    const sealed = await seal('dispute', 'The Delivery is not what the brief asked for.');
+    expect((await fails(MarketDocuments.store(await request(sealed, provider)))).status).toBe(403);
+    expect((await fails(MarketDocuments.store(await request(sealed, outsider)))).status).toBe(403);
+    const stored = await MarketDocuments.store(await request(sealed, customer));
+    expect(stored).toMatchObject({ hash: sealed.hash, kind: 'dispute', jobId: '4', author: 'customer' });
+    const [doc] = MarketDocuments.forJob('4', customer.address, provider.address);
+    expect((await openDocument(keys.provider.secretKey, doc.envelopes.provider, 'dispute', doc.hash))?.body).toBe('The Delivery is not what the brief asked for.');
   });
 
   it('needs the author\'s signature', async () => {
