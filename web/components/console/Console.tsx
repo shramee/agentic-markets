@@ -5,21 +5,19 @@ import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { WagmiProvider, useAccount, useConnect, useConnectors, useDisconnect, useSwitchChain, type State } from 'wagmi';
 import { Brand } from '@/components/Brand';
-import { CustomerJobs } from '@/components/market/CustomerJobs';
 import { HireService } from '@/components/market/HireService';
 import { ProviderPanel } from '@/components/market/ProviderPanel';
-import { ShieldRefunds } from '@/components/market/ShieldRefunds';
 import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
 import type { PublicConfig } from '@/lib/shared/config';
+import { Activity } from './Activity';
 import { AgentFleet } from './AgentFleet';
 import { ConsoleNav } from './ConsoleNav';
 import { McpAccess } from './McpAccess';
+import { MemberName } from './MemberName';
 import { Overview } from './Overview';
-import { PayEns } from './PayEns';
 import { currentSection, type SectionId } from './sections';
 import { TaskBar } from './TaskBar';
-import { TreasuryPanel } from './TreasuryPanel';
 import { short } from './format';
 
 export function Console({ config, initialState }: { config: PublicConfig; initialState?: State }) {
@@ -98,7 +96,7 @@ function ChainGuard() {
       <div>
         <strong>Your wallet is on another network{chainId ? ` (chain ${chainId})` : ''}.</strong>
         <div className="faint" style={{ fontSize: 13 }}>
-          {error ? (error as { shortMessage?: string }).shortMessage ?? error.message : `This console runs on ${config.chainName} (chain ${config.chainId}, ${config.rpcUrl}).`}
+          {error ? (error as { shortMessage?: string }).shortMessage ?? error.message : `This dashboard runs on ${config.chainName} (chain ${config.chainId}, ${config.rpcUrl}).`}
         </div>
       </div>
       <button className="btn coral" disabled={isPending} onClick={() => switchChain({ chainId: config.chainId })}>
@@ -115,17 +113,15 @@ function Shell() {
   // Only the chosen section's panels render. The shell around them stays mounted, so an unlocked Treasury and a running task carry over.
   const panels: Record<SectionId, React.ReactNode> = {
     overview: <Overview />,
-    treasury: <TreasuryPanel />,
-    agents: <AgentFleet />,
     hire: <HireService />,
-    jobs: (
+    activity: <Activity />,
+    offer: (
       <>
-        <CustomerJobs />
-        <ShieldRefunds />
+        {config.ensParent && <MemberName />}
+        <ProviderPanel />
       </>
     ),
-    provide: <ProviderPanel />,
-    pay: <PayEns />,
+    wallets: <AgentFleet />,
     mcp: <McpAccess />,
   };
   return (
@@ -134,7 +130,7 @@ function Shell() {
         <div className="wrap">
           <Brand />
           <span className="faint" style={{ fontSize: 13 }}>
-            Console
+            Dashboard
           </span>
           <div style={{ marginLeft: 'auto' }}>
             <WalletButton />
@@ -189,7 +185,7 @@ function Shell() {
 function Gate({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
   return (
     <div className="panel gate">
-      <span className="eyebrow">Console</span>
+      <span className="eyebrow">Dashboard</span>
       <h1>{title}</h1>
       <p className="muted">{body}</p>
       {action}

@@ -319,13 +319,6 @@ pre,
   font-size: 18px;
 }
 
-.panel-index {
-  font-family: var(--font-mono);
-  color: var(--ink-3);
-  font-size: 12px;
-  margin-right: 10px;
-}
-
 .panel-body {
   padding: 20px;
   display: flex;
@@ -966,6 +959,24 @@ table.log td:last-child {
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+}
+
+/* The Treasury on the Overview: balance, deposit and withdrawal side by side, one column when narrow. */
+.treasury-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 24px;
+}
+
+.treasury-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.treasury-prover {
+  grid-column: 1 / -1;
 }
 
 .overview {
