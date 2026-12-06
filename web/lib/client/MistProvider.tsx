@@ -22,7 +22,7 @@ import { loadWallet, localStore, saveWallet } from './storage';
 import { ME, MistTreasuryService } from './treasury';
 
 /** How often the wallet's own balances are re-read while the console is open. */
-const BALANCE_REFRESH_MS = 15_000;
+const BALANCE_REFRESH_MS = 10_000;
 
 export interface Task {
   label: string;

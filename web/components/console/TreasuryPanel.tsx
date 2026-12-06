@@ -10,7 +10,7 @@ import { RelayFee, useRelayQuote } from './RelayFee';
 
 export function TreasuryPanel() {
   const t = useToken();
-  const { shielded, publicUsdc, native: gas, config, address, isMember, backend, faucet, addToTreasury, task } = useMist();
+  const { shielded, publicUsdc, native: gas, config, address, isMember, backend, faucet, addToTreasury, task, refresh } = useMist();
   const [amount, setAmount] = useState('50');
   let units = 0n;
   try {
@@ -42,7 +42,9 @@ export function TreasuryPanel() {
 
         <div className="row faint" style={{ justifyContent: 'space-between', fontSize: 12 }}>
           <span>Wallet {address && <AddressLink address={address} />}</span>
-          <span>live from chain</span>
+          <button className="iconbtn" onClick={() => void refresh()} title="Read the wallet's balances from chain now">
+            refresh
+          </button>
         </div>
         <div className="stats" style={{ marginTop: -8 }}>
           <div className="stat">
