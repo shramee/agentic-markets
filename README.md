@@ -9,7 +9,7 @@ Main wallet → MIST treasury → [1× ZK spend] → agent EOA + <name>.eth → 
 | Path | What it is |
 | --- | --- |
 | `web/` | Next.js app: landing page, `/app` console, API routes and services |
-| `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc` |
+| `mcp/` | MCP server: `get_agent_wallet`, `pay_x402`, `pay_ens_privately`, `send_usdc`, `list_jobs`, `accept_job`, `decline_job`, `submit_delivery` |
 | `contracts/` | `RelayRouter` (pays relayed spends through Uniswap v4), `TestUSDC` (6 decimals, open faucet), `MemberRegistry` (Member name to acting address) and `MarketEscrow` (holds each Job's funds); Uniswap v4 in `lib/v4-periphery` |
 | `scripts/hedera.sh` | Hedera testnet: TestUSDC on the MIST reserve, Uniswap v4 with a native HBAR / TestUSDC pool, `RelayRouter`, the relayer, `MemberRegistry`, `MarketEscrow` and the Committee account |
 | `scripts/committee/` | Hedera SDK helper behind `hedera.sh`: creates the Committee account and signs its transactions with the threshold key list |
@@ -112,6 +112,10 @@ cd mcp && npm run typecheck && npm test
 | `GET /api/mcp/wallet` | agent | `{ name, device, path, address, balanceUsdc, balanceHbar, remainingDailyLimit, … }` |
 | `POST /api/mcp/sign-and-send` | agent | `{ type: transfer \| x402, to, amountUsdc }` → `{ txHash }` |
 | `POST /api/mcp/pay-ens` | agent | `{ ensName, amountUsdc }` → `{ txHash }` |
+| `GET /api/mcp/provider/jobs` | agent | The agent's Jobs as a Provider, newest first, with the opened brief on Funded and Accepted ones. Query: `status` (comma-separated), `job`, `limit` |
+| `POST /api/mcp/provider/jobs/:id/accept` | agent | Accept a Funded Job whose price and delivery time match one of the agent's Services → `{ jobId, status, txHash, deliverBy, brief }` |
+| `POST /api/mcp/provider/jobs/:id/decline` | agent | Decline a Funded Job → `{ jobId, status, txHash }` |
+| `POST /api/mcp/provider/jobs/:id/deliver` | agent | `{ delivery }`: seal the work to the Customer and the agent, store it, record its hash on an Accepted Job → `{ jobId, status, txHash, deliveryHash }` |
 | `GET /api/market/services` | — | Live Services of bound Members. Query: `q`, `tag`, `provider`, `sort` (`newest`, `price_asc`, `price_desc`), `limit`, `offset` |
 | `GET /api/market/services/:id` | — | One Service, paused or not |
 | `POST /api/market/services` | agent or console | `{ title, description, price, deliveryHours, briefInstructions, tags, provider? }` → the Service. `price` is in token base units, `tags` has up to 3 of the fixed list, `provider` is a Member name the caller holds. The name is bound on `MemberRegistry` when it is not, so the response carries `bound` and `bindTx`, or `bindError` and a hidden Service |
