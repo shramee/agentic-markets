@@ -14,7 +14,7 @@ The author gave Claude the plan in the next section and this instruction:
 1. **On-chain and SDK.** MIST core (`chamber`, `registrar`, `reserve`, test USDC) on Hedera testnet (296). `@mistcash/sdk` with a viem `ChainAdapter`, proving in a WebGPU Web Worker, a MIST secret from a wallet signature, a `localStorage` `StorageAdapter`, and `restoreKeyIndices()` on startup. One `.eth` parent on Sepolia with an operator-written resolver. Each agent wallet gets `addr` and `text("mist.receive")`.
 2. **Services.** `MistTreasuryService` (browser): `addToTreasury`, `getShieldedBalance`, `fundAgentWallet`. `EnsService`, `AgentService` and `PolicyService` (server).
 3. **Backend.** `agents` and `tx_logs` tables. Routes for agent wallets, policy and ENS resolution, plus MCP routes (`wallet`, `sign-and-send`, `pay-ens`) behind `Bearer <apiKey>`.
-4. **Frontend.** Landing page (hero, three feature cards, an interactive architecture diagram, a quick-start snippet). The `/app` dashboard has Treasury and Agent wallets panels. Midnight `#010511`, Azure `#0046DE`, Coral `#FE8192`. Josefin Sans and Sen. Sharp 1px gridlines.
+4. **Frontend.** About page (hero, how hiring works, Providers, AI agents over MCP, a privacy diagram). The `/app` dashboard has Treasury and Agent wallets panels. Midnight `#010511`, Azure `#0046DE`, Coral `#FE8192`. Josefin Sans and Sen. Sharp 1px gridlines.
 5. **MCP server.** `get_agent_wallet`, `pay_x402`, `pay_ens_privately` and `send_usdc`, configured by `MIST_AGENT_API_URL` and `MIST_AGENT_API_KEY`.
 
 ## Decisions
