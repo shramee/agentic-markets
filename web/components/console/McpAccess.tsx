@@ -70,7 +70,7 @@ export function McpAccess() {
         {fresh ? (
           <div className="stack-sm">
             <div className="notice">
-              Paste this into your MCP client&apos;s config. <strong style={{ color: 'var(--coral)' }}>The key is shown once.</strong>
+              Your MCP client config. <strong style={{ color: 'var(--coral)' }}>The key is shown once.</strong>
             </div>
             <CodeBlock code={mcpSnippet(config, fresh)} label="mcpServers" />
             <span className="faint" style={{ fontSize: 12 }}>
