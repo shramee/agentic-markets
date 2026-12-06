@@ -25,6 +25,8 @@ vi.mock('../mist', async () => {
 });
 const ens = vi.hoisted(() => ({ isTaken: vi.fn(), register: vi.fn(), parent: () => 'agent.mistcash.eth' }));
 vi.mock('./ens', () => ({ EnsService: ens }));
+const members = vi.hoisted(() => ({ enabled: vi.fn(), bind: vi.fn() }));
+vi.mock('./members', () => ({ MemberService: members }));
 
 import { db } from '../db';
 import { agentKey } from '../mist';
@@ -37,6 +39,8 @@ describe('AgentService.create with ENS on', () => {
     db().exec('DELETE FROM agents');
     ens.isTaken.mockReset().mockResolvedValue(false);
     ens.register.mockReset();
+    members.enabled.mockReset().mockReturnValue(true);
+    members.bind.mockReset().mockResolvedValue({});
   });
 
   it('keeps the agent and its key when its name does not finish, and finishes it on the next create', async () => {
@@ -56,6 +60,23 @@ describe('AgentService.create with ENS on', () => {
     expect(agent.ens_subname).toBe('resume-bot.agent.mistcash.eth');
     expect(ens.register).toHaveBeenNthCalledWith(2, 'resume-bot', saved.address, expect.any(Object));
     expect(db().prepare('SELECT COUNT(*) AS n FROM agents').get()).toEqual({ n: 1 });
+    // The first attempt never reached the binding: only the finished name is bound, to the agent's EOA.
+    expect(members.bind).toHaveBeenCalledTimes(1);
+    expect(members.bind).toHaveBeenCalledWith('resume-bot.agent.mistcash.eth', saved.address);
+  });
+
+  it('keeps the agent and its name when the Hedera binding fails', async () => {
+    ens.register.mockResolvedValue('resume-bot.agent.mistcash.eth');
+    members.bind.mockRejectedValue(new Error('hedera down'));
+    const agent = await AgentService.create(input);
+    expect(agent.ens_subname).toBe('resume-bot.agent.mistcash.eth');
+  });
+
+  it('binds nothing when the marketplace is not deployed', async () => {
+    ens.register.mockResolvedValue('resume-bot.agent.mistcash.eth');
+    members.enabled.mockReturnValue(false);
+    await AgentService.create(input);
+    expect(members.bind).not.toHaveBeenCalled();
   });
 
   it('refuses a name someone else holds before saving anything', async () => {

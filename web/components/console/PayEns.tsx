@@ -87,7 +87,7 @@ export function PayEns() {
             </div>
             <div className="row" style={{ fontSize: 13 }}>
               <span className="faint">addr</span>
-              {target.address ? <AddressLink address={target.address} /> : <span className="faint">not set (private receive name)</span>}
+              {target.address ? <AddressLink address={target.address} /> : <span className="faint">not set</span>}
             </div>
             {target.mistReceive && !paid && (
               <>
@@ -115,30 +115,35 @@ export function PayEns() {
         )}
 
         <hr className="divider" />
-        <ReceiveName />
+        <MemberName />
       </div>
     </section>
   );
 }
 
-function ReceiveName() {
-  const { receiveName, claimReceiveName, checkInbox, task, config } = useMist();
+function MemberName() {
+  const { memberName, member, claimMemberName, checkInbox, task, config } = useMist();
   const [label, setLabel] = useState('');
   const [found, setFound] = useState<number | null>(null);
 
-  if (receiveName) {
+  if (memberName) {
     return (
       <div className="stack-sm">
-        <span className="stat-label">Your private receive name</span>
+        <span className="stat-label">Your Member name</span>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <strong>{receiveName}</strong>
+          <strong data-testid="member-name">{memberName}</strong>
           <button className="btn sm ghost" disabled={!!task} onClick={async () => setFound(await checkInbox())}>
             Check inbox
           </button>
         </div>
+        {member && (
+          <span className="faint" style={{ fontSize: 13 }}>
+            Resolves to your Member key <span className="mono" data-testid="member-address">{member}</span>, not your wallet.
+          </span>
+        )}
         <span className="faint" style={{ fontSize: 13 }}>
           {found === null
-            ? 'Payments to this name land in your treasury. It has no address record, so it never points at your wallet.'
+            ? 'Private payments to this name land in your treasury.'
             : found
               ? `${found} new payment${found > 1 ? 's' : ''} added to your shielded balance.`
               : 'No new payments.'}
@@ -149,16 +154,16 @@ function ReceiveName() {
 
   return (
     <div className="stack-sm">
-      <span className="stat-label">Receive privately too</span>
+      <span className="stat-label">Claim your Member name</span>
       <span className="faint" style={{ fontSize: 13 }}>
-        Claim a name whose payments land in your treasury. It publishes your MIST owner and inbox key, not your wallet.
+        A name that resolves to a Member key derived from your MIST secret, never your wallet. Private payments to it land in your treasury.
       </span>
       <div className="row">
         <div className="input-suffix" style={{ flex: 1 }}>
-          <input className="input" value={label} onChange={(e) => setLabel(e.target.value.toLowerCase())} placeholder="yourname" aria-label="Receive name" />
+          <input className="input" value={label} onChange={(e) => setLabel(e.target.value.toLowerCase())} placeholder="yourname" aria-label="Member name" />
           <span>.{config.ensParent}</span>
         </div>
-        <button className="btn ghost" disabled={!!task || !validLabel(label)} onClick={() => claimReceiveName(label)}>
+        <button className="btn ghost" disabled={!!task || !validLabel(label)} onClick={() => claimMemberName(label)}>
           Claim
         </button>
       </div>

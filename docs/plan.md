@@ -22,7 +22,7 @@ The author gave Claude the plan in the next section and this instruction:
 - **Dev chain.** One anvil (31337) hosts MIST core (deployed by the workbench's `core-deploy/scripts/deploy.sh`) and a 6-decimal `TestUSDC`. It stands in for Hedera. `scripts/dev.sh` writes `web/.env.local`.
 - **USDC with 6 decimals.** MIST note amounts are `uint64`, so an 18-decimal token caps a note at about 18 tokens. Six decimals lift that cap well past any agent budget.
 - **Relayed spends.** Spends and joins carry their own authorization, so the relayer submits them. This keeps the treasury owner's address out of the funding transaction, which is the point of the product.
-- **Private pay-to-.eth.** `mist.receive` holds a MIST note owner and an X-Wing inbox key. The payer creates a note for that owner and seals its opening to the inbox. Agents have MIST identities derived from their keys, and the console can sweep their inbox. Treasuries can claim a receive name with no address record.
+- **Private pay-to-.eth.** `mist.receive` holds a MIST note owner and an X-Wing inbox key. The payer creates a note for that owner and seals its opening to the inbox. Agents have MIST identities derived from their keys, and the console can sweep their inbox. Humans claim a Member name that resolves to a Member key derived from their MIST secret.
 - **Console auth.** The browser derives a console key from the MIST secret, and the server stores its hash. Agents are tied to an identity, not to a wallet address.
 - **x402 settlement.** The agent settles with a USDC transfer, and `X-PAYMENT` names the transaction. The demo API checks it on chain and accepts each payment once.
 - **Dev wallet.** wagmi's mock connector on anvil account #2. Anvil signs for its unlocked accounts deterministically, so the MIST identity is stable across sessions.
@@ -32,7 +32,7 @@ The author gave Claude the plan in the next section and this instruction:
 - `web/scripts/e2e.ts`: join, deposit, relayed withdraw (the relayer is the sender), private pay to another MIST owner, and the recipient's withdrawal, all on anvil.
 - API smoke test with curl: agent creation and ENS records, per-tx and daily caps, transfers, the x402 challenge, pay-ens into a second agent's shielded inbox, and a server-side sweep proof.
 - MCP over stdio with an MCP client: all four tools listed, wallet read, a paid x402 fetch, and a cap refusal.
-- Browser (Playwright, headless Chrome): dev wallet, unlock, faucet, shield, spawn with an in-browser WebGPU proof, receive-name claim, private pay and inbox check, pay an agent, and the agent card's shielded inbox. No console errors.
+- Browser (Playwright, headless Chrome): dev wallet, unlock, faucet, shield, spawn with an in-browser WebGPU proof, Member name claim, private pay and inbox check, pay an agent, and the agent card's shielded inbox. No console errors.
 - Unit tests: `PolicyService` (web) and the x402 handler (mcp).
 
 ## Commits

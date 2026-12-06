@@ -6,6 +6,7 @@ import { WagmiProvider, useAccount, useConnect, useConnectors, useDisconnect, us
 import { Brand } from '@/components/Brand';
 import { CustomerJobs } from '@/components/market/CustomerJobs';
 import { HireService } from '@/components/market/HireService';
+import { ShieldRefunds } from '@/components/market/ShieldRefunds';
 import { DEV_WALLET_ID, makeWagmiConfig } from '@/lib/client/wagmi';
 import { MistProvider, useMist } from '@/lib/client/MistProvider';
 import type { PublicConfig } from '@/lib/shared/config';
@@ -160,6 +161,7 @@ function Shell() {
             {config.ensParent && <PayEns />}
             {config.market && <HireService />}
             {config.market && <CustomerJobs />}
+            {config.market && <ShieldRefunds />}
           </div>
         )}
       </main>
