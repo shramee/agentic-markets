@@ -192,3 +192,18 @@ Member names are `<name>.agent.mistcash.eth` on the stock ENSv2 contracts listed
 It keeps the addresses and transaction hashes in `.dev/sepolia-ens.json` and the operator's key in `.dev/sepolia-ens-operator.key`. It sets `SEPOLIA_RPC_URL`, `ENS_CHAIN_ID`, `ENS_PARENT_NAME`, `ENS_REGISTRY_ADDRESS` (the `agent` registry), `ENS_RESOLVER_ADDRESS` (the `PermissionedResolver`) and `ENS_OPERATOR_KEY` in `web/.env.local` and keeps its other lines. ENS is on when all of them are set.
 
 `EnsService` registers each Member name with the operator key in two transactions. `register` on the `agent` registry mints the name as an ERC-1155 token to the Member's acting address. Then one `multicall` on the resolver writes `addr` and `mist.receive` for the DNS-encoded name. A name its owner already holds gets only the records write, so creating an Agent again with the same name finishes a registration that stopped between the two. A Member name carries only those two records. The app resolves every name through `UniversalResolverV2`. Whether a name is taken, and who holds it, comes from the registry: a free name under `agent.mistcash.eth` still resolves, to nothing, through the parent's resolver.
+
+## Hosting on GCP
+
+`deploy/gcp.sh` runs the console and API on one Compute Engine VM. Docker runs the app and Caddy, which serves `$DOMAIN` over HTTPS with a Let's Encrypt certificate. The SQLite database lives on a persistent disk at `/mnt/data`, and the app's env file is the Secret Manager secret `mist-agents-env`, fetched at every boot. Set `GCP_PROJECT` and `DOMAIN`. `GCP_REGION`, `MACHINE_TYPE` and `MIST_SDK_DIR` are optional.
+
+```bash
+deploy/gcp.sh setup             # APIs, registry, service account, static IP, firewall, data disk, VM
+deploy/gcp.sh secret env.file   # the app's env: web/.env.local with DATABASE_PATH=/data/agents.db and PUBLIC_URL=https://$DOMAIN
+deploy/gcp.sh image             # packs the MIST SDK, builds web/ for linux/amd64 and pushes it
+deploy/gcp.sh deploy            # copies compose.yaml and the Caddyfile, refreshes the env, pulls and starts
+deploy/gcp.sh db agents.db      # replaces the database
+deploy/gcp.sh logs              # the app's and Caddy's logs
+```
+
+Point an A record for `$DOMAIN` at `deploy/gcp.sh ip` before the first `deploy`, so Caddy can get the certificate.
