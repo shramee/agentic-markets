@@ -2,18 +2,20 @@
 // A Provider's Job inbox: each Job its Member names carry, with its on-chain
 // terms checked against the Provider's Services, its sealed documents opened,
 // and the actions the Escrow allows: accept or decline, deliver, respond.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AddressLink, TxLink } from '@/components/console/Links';
 import { useToken } from '@/components/console/format';
 import { useMist } from '@/lib/client/MistProvider';
+import { documentStore, humanProvider, humanSigner } from '@/lib/client/provider';
+import type { ServiceView } from '@/lib/shared/market';
 import type { JobView } from '@/lib/shared/market-jobs';
 import type { ProviderJob } from '@/lib/shared/market-provider';
 
 const when = (seconds: number | null) => (seconds === null ? '' : new Date(seconds * 1000).toLocaleString());
 
-export function ProviderJobs({ members, refreshKey }: { members: string[]; refreshKey: number }) {
+export function ProviderJobs({ members, services, refreshKey, onSettled }: { members: string[]; services: ServiceView[]; refreshKey: number; onSettled: () => void }) {
   const t = useToken();
-  const { api, task } = useMist();
+  const { api, task, memberName } = useMist();
   const [jobs, setJobs] = useState<JobView[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -79,7 +81,7 @@ export function ProviderJobs({ members, refreshKey }: { members: string[]; refre
           </tbody>
         </table>
       )}
-      {open && <JobDetail key={open} id={open} onChange={load} />}
+      {open && <JobDetail key={open} id={open} human={jobs?.find((j) => j.id === open)?.providerName === memberName && !!memberName} services={services} onChange={async () => (await load(), onSettled())} />}
     </div>
   );
 }
@@ -93,32 +95,55 @@ function deadline(j: JobView): string {
   return '';
 }
 
-function JobDetail({ id, onChange }: { id: string; onChange: () => Promise<void> }) {
+function JobDetail({ id, human, services, onChange }: { id: string; human: boolean; services: ServiceView[]; onChange: () => Promise<void> }) {
   const t = useToken();
-  const { api, runTask, task, error } = useMist();
+  const { api, runTask, task, error, config, publicClient, memberName, memberSigner } = useMist();
   const [data, setData] = useState<ProviderJob | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [takeTerms, setTakeTerms] = useState(false);
   const [text, setText] = useState('');
   const [sent, setSent] = useState<{ label: string; txHash: string } | null>(null);
 
+  // A human Provider's Member key signs in this browser; an Agent's key stays on the server.
+  const mine = useMemo(
+    () =>
+      human
+        ? humanProvider({
+            signer: humanSigner({ config, pub: publicClient, ...memberSigner() }),
+            store: documentStore(),
+            pub: publicClient,
+            jobOf: async (jobId) => (await api<{ job: JobView }>(`/api/market/jobs/${jobId}`)).job,
+            services: () => services.filter((s) => s.provider === memberName),
+            format: (units) => `${t.format(units)} ${t.symbol}`,
+          })
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [human, config, publicClient, api, services, memberName],
+  );
+
   const load = useCallback(async () => {
     try {
-      setData(await api<ProviderJob>(`/api/market/jobs/${id}/documents`));
+      setData(mine ? await mine.view(id) : await api<ProviderJob>(`/api/market/jobs/${id}/documents`));
       setLoadError(null);
     } catch (e) {
       setLoadError((e as Error).message);
     }
-  }, [api, id]);
+  }, [api, id, mine]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const act = async (label: string, path: string, payload?: object) => {
-    const done = await runTask(`${label} Job #${id}`, ['Agent signing and sending'], () =>
-      api<{ txHash: string }>(`/api/market/jobs/${id}/${path}`, { method: 'POST', body: JSON.stringify(payload ?? {}) }),
-    );
+  const send = (path: string, payload: { acceptTerms?: boolean; body?: string }): Promise<{ txHash: string }> => {
+    if (!mine) return api<{ txHash: string }>(`/api/market/jobs/${id}/${path}`, { method: 'POST', body: JSON.stringify(payload) });
+    if (path === 'accept') return mine.accept(id, !!payload.acceptTerms);
+    if (path === 'decline') return mine.decline(id);
+    if (path === 'deliver') return mine.deliver(id, payload.body);
+    return mine.respond(id, payload.body);
+  };
+
+  const act = async (label: string, path: string, payload: { acceptTerms?: boolean; body?: string } = {}) => {
+    const done = await runTask(`${label} Job #${id}`, [mine ? 'Member key signing and sending' : 'Agent signing and sending'], () => send(path, payload));
     if (done) {
       setSent({ label, txHash: done.txHash });
       setText('');
@@ -190,7 +215,7 @@ function JobDetail({ id, onChange }: { id: string; onChange: () => Promise<void>
               </pre>
             ) : (
               <div className="notice">
-                {{ missing: 'The app holds no copy of this document.', unreadable: 'It does not open with your inbox, or does not match the hash and parties on chain.', unsupported: 'This build cannot open this kind of document.', ok: '' }[d.state]}
+                {{ missing: 'The app holds no copy of this document.', unreadable: 'It does not open with your inbox, or does not match the hash and parties on chain.', ok: '' }[d.state]}
               </div>
             )}
           </div>

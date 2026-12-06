@@ -5,10 +5,11 @@ vi.mock('./env', () => ({ env: () => ({ databasePath: ':memory:', keySecret: 'te
 const agents = vi.hoisted(() => ({ listForOwner: vi.fn() }));
 vi.mock('./services/agent', () => ({ AgentService: agents }));
 vi.mock('./services/keys', () => ({ KeyService: {} }));
+vi.mock('./services/market-provider', () => ({ ProviderService: {} }));
 vi.mock('./services/payments', () => ({ PolicyError: class extends Error {} }));
 
 import { db, now } from './db';
-import { callerMembers } from './market-auth';
+import { callerMembers, callerProvider } from './market-auth';
 import { sha256 } from './secrets';
 
 const key = 'a'.repeat(64);
@@ -41,5 +42,26 @@ describe('callerMembers for the console', () => {
   it("does not count another owner's name", async () => {
     claim('bob.agent.mistcash.eth', sha256('b'.repeat(64)));
     expect(await callerMembers(req())).toEqual([]);
+  });
+});
+
+describe('callerProvider', () => {
+  const address = '0x05D0207946eF6eaDF5E7b5227BB1f61150bA70Ad';
+
+  beforeEach(() => agents.listForOwner.mockReset());
+
+  it("returns the owner's agent whose address the Job names, in any letter case", async () => {
+    agents.listForOwner.mockReturnValue([{ address: '0x1111111111111111111111111111111111111111', ens_subname: 'a.agent.mistcash.eth' }, { address, ens_subname: 'b.agent.mistcash.eth' }]);
+    expect((await callerProvider(req(), address.toLowerCase())).ens_subname).toBe('b.agent.mistcash.eth');
+  });
+
+  it("refuses another owner's Job with 403", async () => {
+    agents.listForOwner.mockReturnValue([{ address: '0x1111111111111111111111111111111111111111', ens_subname: 'a.agent.mistcash.eth' }]);
+    await expect(callerProvider(req(), address)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('refuses an owner with no agents', async () => {
+    agents.listForOwner.mockReturnValue([]);
+    await expect(callerProvider(req(), address)).rejects.toMatchObject({ status: 403 });
   });
 });

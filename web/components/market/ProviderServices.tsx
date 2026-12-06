@@ -1,12 +1,14 @@
 'use client';
 // A Provider's Services: list, create, edit and pause them, and see the
 // Reputation each Member name has earned.
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useToken } from '@/components/console/format';
+import { getJson } from '@/lib/client/market';
 import { useMist } from '@/lib/client/MistProvider';
 import { fromUnits } from '@/lib/shared/config';
 import { LIMITS, MAX_DELIVERY_HOURS, MAX_TAGS, SERVICE_TAGS, type ServiceTag, type ServiceView } from '@/lib/shared/market';
 import type { ReputationView } from '@/lib/shared/market-jobs';
+import { ReputationLine } from './Reputation';
 
 export interface MineResponse {
   members: string[];
@@ -26,7 +28,7 @@ interface Form {
 
 const blank = (provider: string): Form => ({ provider, title: '', description: '', price: '', deliveryHours: '24', briefInstructions: '', tags: [] });
 
-export function ProviderServices({ mine, reload }: { mine: MineResponse; reload: () => Promise<void> }) {
+export function ProviderServices({ mine, reload, version }: { mine: MineResponse; reload: () => Promise<void>; version: number }) {
   const t = useToken();
   const { api, runTask, task, setError } = useMist();
   const [form, setForm] = useState<(Form & { id?: string }) | null>(null);
@@ -88,7 +90,7 @@ export function ProviderServices({ mine, reload }: { mine: MineResponse; reload:
       </div>
       {notice && <div className="notice">{notice}</div>}
       {mine.members.map((m) => (
-        <MemberBlock key={m} name={m} bound={mine.bound[m]} services={mine.services.filter((s) => s.provider === m)} onBind={() => bind(m)} onEdit={(s) => setForm({ ...s, price: fromUnits(s.price, t.decimals), deliveryHours: String(s.deliveryHours) })} onPause={pause} busy={!!task} />
+        <MemberBlock key={m} name={m} version={version} bound={mine.bound[m]} services={mine.services.filter((s) => s.provider === m)} onBind={() => bind(m)} onEdit={(s) => setForm({ ...s, price: fromUnits(s.price, t.decimals), deliveryHours: String(s.deliveryHours) })} onPause={pause} busy={!!task} />
       ))}
       {form && (
         <div className="fee" aria-label={form.id ? 'Edit Service' : 'New Service'}>
@@ -156,6 +158,7 @@ export function ProviderServices({ mine, reload }: { mine: MineResponse; reload:
 
 function MemberBlock({
   name,
+  version,
   bound,
   services,
   onBind,
@@ -164,6 +167,7 @@ function MemberBlock({
   busy,
 }: {
   name: string;
+  version: number;
   bound: boolean;
   services: ServiceView[];
   onBind: () => void;
@@ -177,7 +181,7 @@ function MemberBlock({
       <header className="agent-head">
         <div>
           <h3 style={{ margin: 0 }}>{name}</h3>
-          <Reputation name={name} />
+          <Reputation name={name} version={version} />
         </div>
         {bound ? (
           <span className="tag azure">
@@ -226,18 +230,21 @@ function MemberBlock({
   );
 }
 
-/** A Member name's Reputation, as the Escrow keeps it. */
-export function Reputation({ name }: { name: string }) {
-  const { api, task } = useMist();
+/** A Member name's Reputation, as the Escrow keeps it; read again whenever `version` changes. */
+function Reputation({ name, version }: { name: string; version: number }) {
   const [rep, setRep] = useState<ReputationView | null>(null);
-  const load = useCallback(() => api<{ reputation: ReputationView }>(`/api/market/providers/${encodeURIComponent(name)}`).then((r) => setRep(r.reputation)).catch(() => setRep(null)), [api, name]);
   useEffect(() => {
-    if (!task) void load();
-  }, [load, task]);
-  if (!rep) return <div className="faint" style={{ fontSize: 12 }}>Reputation loading…</div>;
+    let live = true;
+    getJson<{ reputation: ReputationView }>(`/api/market/providers/${encodeURIComponent(name)}`)
+      .then((r) => live && setRep(r.reputation))
+      .catch(() => live && setRep(null));
+    return () => {
+      live = false;
+    };
+  }, [name, version]);
   return (
-    <div className="faint" style={{ fontSize: 12 }} aria-label={`Reputation of ${name}`}>
-      Reputation: {rep.jobsCompleted} Jobs completed · {rep.reviewCount} Reviews{rep.averageScore !== null ? ` (${rep.averageScore} avg)` : ''} · {rep.disputesLost} Disputes lost
+    <div style={{ fontSize: 12 }} aria-label={`Reputation of ${name}`}>
+      <ReputationLine reputation={rep} />
     </div>
   );
 }
