@@ -6,7 +6,7 @@
 // the price of a Service it hires.
 //
 //   MIST_AGENT_API_URL  the funded-agents app, e.g. http://localhost:3000
-//   MIST_AGENT_API_KEY  an API key from the console's MCP access panel
+//   MIST_AGENT_API_KEY  an API key from the dashboard's MCP access panel
 //   MIST_AGENT_DEVICE   optional: this device's name (default: hostname)
 //   MIST_AGENT_PATH     optional: the agent's path (default: workspace root, else cwd)
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -63,7 +63,7 @@ server.registerTool(
   {
     title: 'Agent wallet',
     description:
-      "This agent's name, device and path, wallet address, token and gas balances, and how much it may still spend today. The first call creates the agent for this device and path; its owner funds it from the console.",
+      "This agent's name, device and path, wallet address, token and gas balances, and how much it may still spend today. The first call creates the agent for this device and path; its owner funds it from the dashboard.",
     inputSchema: {},
     annotations: { readOnlyHint: true },
   },

@@ -32,7 +32,7 @@ export async function callerMembers(req: Request): Promise<string[]> {
 /** The caller's agent whose acting address is `address`, as a Job names its Provider. */
 export async function callerProvider(req: Request, address: string): Promise<NamedAgent> {
   const agent = (await callerAgents(req)).find((a) => a.address.toLowerCase() === address.toLowerCase());
-  if (!agent) throw new HttpError(403, `You run no agent at ${address}, the Provider this Job names. A Member name's Jobs run in the console.`);
+  if (!agent) throw new HttpError(403, `You run no agent at ${address}, the Provider this Job names. A Member name's Jobs run in the dashboard.`);
   return agent;
 }
 

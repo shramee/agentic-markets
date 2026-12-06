@@ -8,7 +8,7 @@ import { sectionHref, sectionsFor, type SectionId } from './sections';
 export function ConsoleNav({ current }: { current: SectionId }) {
   const { config } = useMist();
   return (
-    <nav className="console-nav" aria-label="Console sections">
+    <nav className="console-nav" aria-label="Dashboard sections">
       {sectionsFor(config).map((s) => (
         <Link key={s.id} href={sectionHref(s.id)} className={s.id === current ? 'active' : undefined} aria-current={s.id === current ? 'page' : undefined}>
           {s.label}

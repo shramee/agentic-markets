@@ -1,5 +1,5 @@
 'use client';
-// Hire a Service from the Treasury. The console shows the Job's terms, the
+// Hire a Service from the Treasury. The dashboard shows the Job's terms, the
 // one-time Customer key that will fund it and the relay fee before proving.
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -54,9 +54,7 @@ export function HireService() {
   return (
     <section className="panel hire">
       <div className="panel-head">
-        <h2>
-          <span className="panel-index">05</span>Hire a Service
-        </h2>
+        <h2>Hire a Service</h2>
         <input className="input" style={{ maxWidth: 260 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search Services" aria-label="Search Services" />
       </div>
       <div className="panel-body">
