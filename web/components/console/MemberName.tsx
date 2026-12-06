@@ -57,11 +57,11 @@ export function ClaimMemberName({ className = 'btn coral', autoOpen = false }: {
   );
 }
 
-/** The owner's own Member name: claim it, or check its inbox for private payments. */
+/** The owner's own Member name, once claimed: its Member key, and a check of its inbox for private payments. */
 export function MemberName() {
   const { memberName, member, checkInbox, task } = useMist();
-  const params = useSearchParams();
   const [found, setFound] = useState<number | null>(null);
+  if (!memberName) return null;
 
   return (
     <section className="panel" aria-label="Member name">
@@ -69,33 +69,26 @@ export function MemberName() {
         <h2>Your Member name</h2>
       </div>
       <div className="panel-body">
-        {memberName ? (
-          <div className="stack-sm">
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <strong data-testid="member-name">{memberName}</strong>
-              <button className="btn sm ghost" disabled={!!task} onClick={async () => setFound(await checkInbox())}>
-                Check inbox
-              </button>
-            </div>
-            {member && (
-              <span className="faint" style={{ fontSize: 13 }}>
-                Resolves to your Member key <span className="mono" data-testid="member-address">{member}</span>, not your wallet.
-              </span>
-            )}
+        <div className="stack-sm">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <strong data-testid="member-name">{memberName}</strong>
+            <button className="btn sm ghost" disabled={!!task} onClick={async () => setFound(await checkInbox())}>
+              Check inbox
+            </button>
+          </div>
+          {member && (
             <span className="faint" style={{ fontSize: 13 }}>
-              {found === null
-                ? 'Private payments to this name land in your treasury.'
-                : found
-                  ? `${found} new payment${found > 1 ? 's' : ''} added to your shielded balance.`
-                  : 'No new payments.'}
+              Resolves to your Member key <span className="mono" data-testid="member-address">{member}</span>, not your wallet.
             </span>
-          </div>
-        ) : (
-          <div className="empty">
-            No Member name yet.
-            <ClaimMemberName autoOpen={params.get('claim') === '1'} />
-          </div>
-        )}
+          )}
+          <span className="faint" style={{ fontSize: 13 }}>
+            {found === null
+              ? 'Private payments to this name land in your treasury.'
+              : found
+                ? `${found} new payment${found > 1 ? 's' : ''} added to your shielded balance.`
+                : 'No new payments.'}
+          </span>
+        </div>
       </div>
     </section>
   );

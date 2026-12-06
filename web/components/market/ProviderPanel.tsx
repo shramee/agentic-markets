@@ -3,6 +3,7 @@
 // the Job inbox of those names. An Agent's Jobs run on the server with its key;
 // a human Member name's Jobs run in this browser with the Member key, which
 // needs gas first.
+import { useSearchParams } from 'next/navigation';
 import { formatEther, type Hex } from 'viem';
 import { useCallback, useEffect, useState } from 'react';
 import { CreateAgentWallet } from '@/components/console/AgentFleet';
@@ -76,13 +77,14 @@ function MemberGas({ member, onFunded }: { member: Hex; onFunded: () => void }) 
   );
 }
 
-/** Providers are Members: a Member name or an agent wallet. The two ways to become one, as buttons. */
+/** Providers are Members: a Member name or an agent wallet. The two ways to become one, as buttons. `?claim=1` opens the claim on arrival. */
 function NoMember() {
+  const claim = useSearchParams().get('claim') === '1';
   return (
     <div className="empty">
       No Member name or agent wallet yet.
       <div className="empty-actions">
-        <ClaimMemberName />
+        <ClaimMemberName autoOpen={claim} />
         <CreateAgentWallet className="btn" label="Create agent wallet" />
       </div>
     </div>
@@ -90,12 +92,14 @@ function NoMember() {
 }
 
 export function ProviderPanel() {
+  const { memberName } = useMist();
   const { mine, loadError, load, version } = useMine();
 
   return (
     <section className="panel provider" aria-label="Provider">
       <div className="panel-head">
         <h2>Provider</h2>
+        {mine && mine.members.length > 0 && !memberName && <ClaimMemberName className="btn sm" />}
       </div>
       <div className="panel-body">
         {loadError && <div className="notice error">{loadError}</div>}
