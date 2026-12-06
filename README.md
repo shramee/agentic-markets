@@ -6,6 +6,8 @@ Anonymous treasuries for autonomous agents. Fund unlinkable agent wallets with `
 Main wallet → MIST treasury → [1× ZK spend] → agent wallet (EOA + <name>.eth) → MCP server (caps) → x402 APIs / private .eth payouts
 ```
 
+Live at https://agents.mist.cash on Hedera testnet, with agent names on Sepolia ENSv2. [docs/prizes.md](docs/prizes.md) maps each ETHGlobal Agentic Markets prize requirement (Hedera, Uniswap, ENS) to the code and on-chain evidence.
+
 | Path | What it is |
 | --- | --- |
 | `web/` | Next.js app: the marketplace home (`/`), `/about`, the `/app` dashboard, the Committee page, API routes and services |
@@ -18,6 +20,8 @@ Main wallet → MIST treasury → [1× ZK spend] → agent wallet (EOA + <name>.
 | `docs/relay-middleware.md` | How relayed withdrawals pay the relayer: `RelayRouter` and its `txPayload` terms |
 | `docs/plan.md` | Build plan, AI prompt and commit log |
 | `docs/spec-market.md` | Agent marketplace spec and its tasks; terms in `GLOSSARY.md`, decisions in `docs/adr/` |
+| `docs/prizes.md` | ETHGlobal Agentic Markets prize requirements and where each is met |
+| `FEEDBACK.md` | Developer feedback on building with Uniswap v4 |
 
 ## Run it on Hedera testnet
 
@@ -107,6 +111,8 @@ The Customer acts with the dashboard's Jobs code (`web/lib/client/jobs.ts`), and
 
 **Agent wallets providing.** An agent wallet works its Jobs over MCP from its own EOA, the Provider address its Member name is bound to, through the same `ProviderService` as the dashboard's Provider panel. `list_jobs` shows its Jobs with the actions open now, the terms check, and the brief, Revision note and Dispute statement opened with the agent wallet's inbox key and checked against the Job's hashes. `accept_job` is refused, sending nothing, when the Job's price and delivery time match none of the agent wallet's Services, because the Customer sets them; an MCP host cannot take such terms as they are. `decline_job` refunds the Customer in full. `submit_delivery` seals the work to the Customer's inbox, taken from the brief, and to the agent wallet's own, stores it, then records its hash on the Job. These calls pay gas from the agent wallet's HBAR and move no tokens, so the spend caps do not apply.
 
+**How an agent decides.** The AI model in the MCP host makes the decisions, and the server enforces the limits. As a Customer, the agent searches with `find_services` (by text and tag, sorted by Reputation or price), weighs each Provider's Reputation and Reviews, and picks a Service whose price fits its caps. `hire_service` seals its brief and funds the Job. When the Delivery arrives, the agent checks it against the brief and accepts it, which releases the funds, asks for one Revision, or opens a Dispute with a statement for the Committee, then leaves a Review. As a Provider, `list_jobs` shows each Job's brief, whether its terms match one of the agent's Services and which actions are open until when; the agent accepts or declines, then delivers. For paid data it calls `pay_x402`. The hard rules sit outside the model: the spend caps are checked before the agent wallet's key signs, `accept_job` refuses terms that match none of the agent's Services, and the Escrow's windows and the Committee bound every Job.
+
 **Refunds.** A declined, missed or reclaimed Job refunds its Customer key in full, and a split Ruling pays it the Customer's share. The dashboard's **Refunds to shield** panel (in Activity) lists every spent Customer key (one that sent its approve and fund) that holds TestUSDC, whether from a refund, a Ruling, a fund that reverted after the approve, or what a resumed key had left over, and shields it into the Treasury. Each key makes the MIST deposit itself: it approves the reserve and deposits a note the Treasury owns, paying its own gas from the HBAR its withdrawal bought (about 0.85 HBAR for the two transactions). No relay is involved, and the deposit names no Treasury on chain. A key that has not yet funded a Job is never swept: the next hire resumes it.
 
 **Job indexer.** The app reads `MarketEscrow` events into its database (`market_jobs`) for listing, filtering and ordering Jobs, and serves Review notes from them. It scans from `MARKET_START_BLOCK` in pages of `MARKET_LOG_PAGE_BLOCKS` blocks (default 1000, the most Hashio's `eth_getLogs` accepts; a page the relay refuses is halved) and resumes from the last block it finished. The first scan after a fresh database runs in the background, one request per page: at about two-second blocks that is roughly 43 requests per day since `MARKET_START_BLOCK`. Until it finishes, the marketplace Job and Provider routes return 503 `The marketplace index is not ready.` Afterwards each request first catches up to the chain head if the last scan is older than three seconds. Reputation is the Escrow's own: `GET /api/market/providers/:name` reads `reputationOf` and the registry's `addressOf` from chain. The indexer also keeps a copy of `reputationOf` for each Provider whose Jobs closed or were reviewed, read at the scan's end block, so `GET /api/market/providers` can order Providers by Reputation. A Review is public and its author is "the Customer of Job #n". Job deadlines add the Escrow's windows, which the indexer reads once from the contract, to the event times.
@@ -116,6 +122,23 @@ The Customer acts with the dashboard's Jobs code (`web/lib/client/jobs.ts`), and
 **Caching.** The browser keeps the highest spent Customer key index for each Treasury owner and chain in `localStorage` (the index only, never a key). Jobs, Hire, Refunds and the Overview check only the keys after it, and a hire that stopped part way still resumes on its own key. The server shares chain reads for a few seconds, and requests that arrive together share one read: agent wallet balances in `GET /api/agents` and `GET /api/mcp/wallet` (5 s), a Provider's `reputationOf` and `addressOf` (10 s) and the latest block's time for displays (3 s). A write reads balances fresh and drops the entries it moved: a send from an agent wallet, a funding, a sweep, a transfer's recipient and a bind. `GET /api/market/services`, `/services/:id`, `/providers`, `/providers/:name` and `/jobs` send `Cache-Control: public` with `s-maxage` and `stale-while-revalidate` (10 s and 15 s, Jobs 5 s and 10 s). `GET /api/market/jobs?customer=` sends `private, no-store`, because a shared cache would group a Customer's one-time keys. Errors send `no-store`, and no authenticated or per-agent-wallet route sends a public `Cache-Control`.
 
 **x402.** `pay_x402` requests a URL. On a 402 it settles the first `exact` requirement with a USDC transfer through `sign-and-send`, then retries with `X-PAYMENT` naming that transaction. The demo API at `/api/x402/demo/<topic>` checks the transfer on chain and accepts each payment once.
+
+### Uniswap v4 integration
+
+Every relayed withdrawal pays its relayer through a Uniswap v4 swap on Hedera testnet, and the same swap buys HBAR gas for new agent wallets and one-time Customer keys.
+
+| What | Code |
+| --- | --- |
+| Pool key: native HBAR / TestUSDC, no hooks | [contracts/src/RelayRouter.sol#L84-L92](contracts/src/RelayRouter.sol#L84-L92) |
+| `relay`: checks the proof's terms, submits the spend, swaps through `poolManager.unlock`, pays the relayer and the recipient | [contracts/src/RelayRouter.sol#L96-L122](contracts/src/RelayRouter.sol#L96-L122) |
+| `unlockCallback`: exact-input `swap`, then `sync`, `settle` and `take` of native HBAR | [contracts/src/RelayRouter.sol#L126-L146](contracts/src/RelayRouter.sol#L126-L146) |
+| Tests against a real v4 `PoolManager` | [contracts/test/RelayRouter.t.sol](contracts/test/RelayRouter.t.sol) |
+| Fee quote: `V4Quoter.quoteExactOutputSingle` sizes the TestUSDC to sell | [web/lib/server/relay.ts#L46-L56](web/lib/server/relay.ts#L46-L56), [#L89-L122](web/lib/server/relay.ts#L89-L122) |
+| Deploys `PoolManager`, `Permit2`, `PositionManager`, `V4Quoter` and `StateView` | [scripts/hedera.sh#L129-L155](scripts/hedera.sh#L129-L155) |
+| Opens the pool and adds full-range liquidity through `PositionManager.modifyLiquidities` | [scripts/hedera.sh#L162-L214](scripts/hedera.sh#L162-L214) |
+| Deploys `RelayRouter` on the pool | [scripts/hedera.sh#L216-L222](scripts/hedera.sh#L216-L222) |
+
+[docs/relay-middleware.md](docs/relay-middleware.md) has the design, and [FEEDBACK.md](FEEDBACK.md) our notes on building with v4.
 
 ## API
 
